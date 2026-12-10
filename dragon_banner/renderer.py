@@ -35,6 +35,15 @@ def _quad_bezier_pts(p0, p1, p2, steps: int = 16) -> List[Tuple[int, int]]:
     return pts
 
 
+def draw_star(surface: pygame.Surface, color, cx: int, cy: int, outer_r: float = 6.5, inner_r: float = 2.8) -> None:
+    pts = []
+    for i in range(10):
+        ang = -math.pi / 2 + i * (math.pi / 5)
+        r = outer_r if i % 2 == 0 else inner_r
+        pts.append((int(round(cx + math.cos(ang) * r)), int(round(cy + math.sin(ang) * r))))
+    pygame.draw.polygon(surface, color, pts)
+
+
 def draw_dashed_line(surface: pygame.Surface, color, p1, p2, width: int = 2, dash: int = 6, gap: int = 4, offset: int = 0) -> None:
     x1, y1 = p1
     x2, y2 = p2
@@ -344,9 +353,7 @@ class MapRenderer:
                 ]
                 pygame.draw.polygon(surface, (255, 216, 77), roof_pts)
                 pygame.draw.polygon(surface, (92, 59, 30), roof_pts, 1)
-                # Pixel 5-point star
-                star_s = self._font_14.render("★", True, (255, 216, 77))
-                surface.blit(star_s, (p["x"] - star_s.get_width() // 2, p["y"] - star_s.get_height() // 2))
+                draw_star(surface, (255, 216, 77), p["x"], p["y"], 6.5, 2.8)
             elif p["owner"] == "rebel":
                 excl = self._font_12.render("!", True, (230, 232, 235))
                 surface.blit(excl, (p["x"] - excl.get_width() // 2, p["y"] - excl.get_height() // 2))

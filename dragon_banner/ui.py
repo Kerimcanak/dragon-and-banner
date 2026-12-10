@@ -10,7 +10,7 @@ from .battle import NorthSouthBattle
 from .data import SEASONS, TERRAIN, TROOPS
 from .engine import GameEngine, total_troops
 from .raid import NorthSouthRaid
-from .renderer import ASSETS, MapRenderer, draw_event_art
+from .renderer import ASSETS, MapRenderer, draw_event_art, draw_star
 
 LOGICAL_W = 1280
 LOGICAL_H = 760
@@ -936,7 +936,7 @@ class DragonBannerApp:
             SFX.gong()
             BGM.play("title_theme")
             self.screen_mode = "title"
-        draw_retro_btn(self.virtual, btn_start, "▶ PRESS START", self.f_h2, mouse_pos, primary=True)
+        draw_retro_btn(self.virtual, btn_start, "> PRESS START", self.f_h2, mouse_pos, primary=True)
         if no_modal:
             self.buttons.append((btn_start, on_start))
 
@@ -1110,18 +1110,23 @@ class DragonBannerApp:
         self.virtual.blit(self.map_surface, self.map_rect.topleft)
 
         # Map Legend
-        leg_r = pygame.Rect(self.map_rect.x + 10, self.map_rect.bottom - 30, 450, 22)
+        leg_r = pygame.Rect(self.map_rect.x + 10, self.map_rect.bottom - 30, 460, 22)
         leg_bg = pygame.Surface(leg_r.size, pygame.SRCALPHA)
         leg_bg.fill((9, 19, 38, 210))
         self.virtual.blit(leg_bg, leg_r.topleft)
         pygame.draw.rect(self.virtual, C_BORDER_DARK, leg_r, 1)
-        leg_items = [("Ming", C_MING), ("Qing", C_QING), ("Rebels/Tribes", C_REBEL), ("■ Fortified", C_TEXT_MAIN), ("★ Capital", C_GOLD)]
+        leg_items = [("Ming", C_MING, "dot"), ("Qing", C_QING, "dot"), ("Rebels/Tribes", C_REBEL, "dot"), ("Fortified", C_TEXT_MAIN, "fort"), ("Capital", C_GOLD, "star")]
         lx = leg_r.x + 10
-        for ltxt, lcol in leg_items:
-            pygame.draw.circle(self.virtual, lcol, (lx + 5, leg_r.centery), 4)
+        for ltxt, lcol, lkind in leg_items:
+            if lkind == "dot":
+                pygame.draw.circle(self.virtual, lcol, (lx + 5, leg_r.centery), 4)
+            elif lkind == "fort":
+                pygame.draw.rect(self.virtual, lcol, (lx + 1, leg_r.centery - 4, 8, 8), 2)
+            elif lkind == "star":
+                draw_star(self.virtual, lcol, lx + 5, leg_r.centery, 5.5, 2.3)
             ls = self.f_xs.render(ltxt, True, C_TEXT_MAIN)
-            self.virtual.blit(ls, (lx + 13, leg_r.centery - ls.get_height() // 2))
-            lx += ls.get_width() + 24
+            self.virtual.blit(ls, (lx + 14, leg_r.centery - ls.get_height() // 2))
+            lx += ls.get_width() + 26
 
         # Map Banner
         if self.banner_text and pygame.time.get_ticks() < self.banner_until:
@@ -1182,8 +1187,12 @@ class DragonBannerApp:
         # Province Header
         is_cap = p["id"] == st["capitals"]["ming"] or p["id"] == st["capitals"]["qing"]
         is_mongol = p["owner"] == "rebel" and (p["id"] == "chahar" or p.get("rebelType") == "mongol")
-        pname = f"{'★ ' if is_cap else ''}{p['name'].upper()}"
-        self.virtual.blit(self.f_h2.render(pname, True, C_BORDER_LIGHT), (cmd_r.x + 12, cmd_r.y + 98))
+        pname = p["name"].upper()
+        name_x = cmd_r.x + 12
+        if is_cap:
+            draw_star(self.virtual, C_GOLD, name_x + 7, cmd_r.y + 108, 7.0, 3.0)
+            name_x += 18
+        self.virtual.blit(self.f_h2.render(pname, True, C_BORDER_LIGHT), (name_x, cmd_r.y + 98))
 
         owner_lbl = "MONGOLIAN TRIBES" if is_mongol else ("REBELS" if p["owner"] == "rebel" else p["owner"].upper())
         fimg = ASSETS.get_flag(self.get_flag_key(p["owner"], p))
@@ -1263,7 +1272,7 @@ class DragonBannerApp:
 
             bm = pygame.Rect(cmd_r.x + 12, oy + 88, cmd_r.w - 24, 34)
             dis_m = no_orders or total_troops(p["troops"]) <= 0
-            draw_retro_btn(self.virtual, bm, "⚔ MARCH / ATTACK NEIGHBOR", self.f_xs, mouse_pos, disabled=dis_m)
+            draw_retro_btn(self.virtual, bm, ">> MARCH / ATTACK NEIGHBOR", self.f_xs, mouse_pos, disabled=dis_m)
             if no_modal and not dis_m:
                 self.buttons.append((bm, self.handle_start_march))
 
