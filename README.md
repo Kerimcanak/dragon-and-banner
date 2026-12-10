@@ -2,7 +2,7 @@
 
 # 🐉 DRAGON & BANNER: THE MING – QING TRANSITION (1636)
 
-### *"Year 1636 AD — You, my Lord, will defend China. Ming or Qing: which banner shall you defend?"*
+### *"Year 1636 AD , You, my Lord, will defend China. Ming or Qing: which banner shall you defend?"*
 
 <table>
   <tr>
@@ -50,7 +50,7 @@
    - **Archers (`ARC`)** beat Infantry and are deadly defending city walls.
    - **Cavalry (`CAV`)** beats Archers and dominates open Plains & Steppes, but struggles in sieges.
 4. **Siege Layer:** Fortified cities resist with their Wall Garrison even if `0` field troops defend them.
-5. **Rebels & Chahar:** Unrest sparks peasant/bandit uprisings that cut neighboring tax income by 20% and slow battles. In **Chahar**, Ming cannot hold the open steppe—pushing in triggers a massive Mongol 2nd wave before Ming withdraws behind the Great Wall.
+5. **Rebels & Chahar:** Unrest sparks peasant/bandit uprisings that cut neighboring tax income by 20% and slow battles. In **Chahar**, Ming cannot hold the open steppe,pushing in triggers a massive Mongol 2nd wave before Ming withdraws behind the Great Wall.
 
 ### Controls
 | Input | Action |
@@ -71,9 +71,9 @@
 
 ## Inspirations
 
-- **KOEI 16-Bit Grand Strategy** (*Romance of the Three Kingdoms* series) — Beveled blue-and-gold command panels, seasonal economy, province unrest, and court advisors.
-- **Infogrames' *North & South* (1989)** — Real-time tactical field battles, manual squad control, supply caravan raids, and village looting mini-games.
-- **Ming–Qing Transition History (1636–1644)** — Hong Taiji's proclamation of the Great Qing, Shanhai Pass, Li Zicheng's Shun uprising, Wu Sangui's stand, and the Southern Ming fallback to Nanjing.
+- **KOEI 16-Bit Grand Strategy** (*Romance of the Three Kingdoms* series) , Beveled blue-and-gold command panels, seasonal economy, province unrest, and court advisors.
+- **Infogrames' *North & South* (1989)** , Real-time tactical field battles, manual squad control, supply caravan raids, and village looting mini-games.
+- **Ming–Qing Transition History (1636–1644)** , Hong Taiji's proclamation of the Great Qing, Shanhai Pass, Li Zicheng's Shun uprising, Wu Sangui's stand, and the Southern Ming fallback to Nanjing.
 
 ---
 
