@@ -343,6 +343,32 @@ class DragonBannerApp:
                 if fac == "ming"
                 else "Use our Eight Banners Cavalry to raid Ming supply caravans before big sieges!",
             ),
+            ("determined", "Watch Logistics Attrition: marching more than 190 troops inland (or 170 north of the Wall) strains supply lines!"),
+            ("wink", "Never leave your capital empty—below 20 troops in Beijing invites Li Zicheng's riots!"),
+            ("happy", "Repairing walls and pacifying unrest for 45g prevents costly peasant rebellions."),
+            ("excited", "In tactical battles, toggle AUTO-PLAY OFF and use WASD + Spacebar to lead charges yourself!"),
+            ("determined", "River crossings like Nanjing and Wuchang bottleneck armies onto narrow wooden bridges—use Archers there!"),
+            ("confused", "Mountain passes like Datong and Taiyuan blunt Cavalry charges; send Infantry to hold the high ground."),
+            ("wink", "Low on gold? A swift Loot Village raid can net 40g+ while stirring unrest in enemy lands."),
+            ("happy", "Rebels can defect back to Ming or Qing over time—especially if their neighbors stay strong and orderly."),
+            (
+                "excited",
+                "Hong Taiji's Eight Banners thrive on momentum—strike Shanhai Pass before Ming walls are fully repaired!"
+                if fac == "qing"
+                else "Shanhai Pass and Ningyuan are the shield of the north. Keep their walls strong and garrisons well-stocked!",
+            ),
+            (
+                "determined",
+                "Beyond 1641, peasant uprisings intensify in Xi'an—watch for Ming's western flank to crack!"
+                if fac == "qing"
+                else "Xi'an and Kaifeng are prone to famine and unrest—keep a close eye on the western heartland!",
+            ),
+            (
+                "wink",
+                "By 1644, General Wu Sangui may open Shanhai Pass if the Ming court falters—keep gold ready for diplomacy!"
+                if fac == "qing"
+                else "By 1644, keep 50g in reserve to pay Wu Sangui's Guan-Ning veterans at Shanhai Pass!",
+            ),
         ])
         return random.choice(pool)
 
@@ -1213,16 +1239,20 @@ class DragonBannerApp:
         mouse_pos: Tuple[int, int],
         no_modal: bool,
     ) -> None:
-        # Advisor Box
+        # Advisor Box (clickable for random advice, with hover highlight)
         self.advisor_rect = pygame.Rect(cmd_r.x + 10, cmd_r.y + 10, cmd_r.w - 20, 78)
-        pygame.draw.rect(self.virtual, C_PANEL_INNER, self.advisor_rect)
-        pygame.draw.rect(self.virtual, C_BORDER_DARK, self.advisor_rect, 1)
+        adv_hov = no_modal and self.advisor_rect.collidepoint(mouse_pos)
+        pygame.draw.rect(self.virtual, (34, 62, 108) if adv_hov else C_PANEL_INNER, self.advisor_rect)
+        pygame.draw.rect(self.virtual, C_BORDER_LIGHT if adv_hov else C_BORDER_DARK, self.advisor_rect, 2 if adv_hov else 1)
         p_img = ASSETS.get_portrait(f"{st['playerFaction']}_{self.advisor_emotion}")
         if p_img:
             self.virtual.blit(pygame.transform.scale(p_img, (64, 64)), (self.advisor_rect.x + 7, self.advisor_rect.y + 7))
         atitle = "QING BANNER COUNSELOR" if st["playerFaction"] == "qing" else "MING COURT COUNSELOR"
-        self.virtual.blit(self.f_xs.render(atitle, True, C_GOLD), (self.advisor_rect.x + 80, self.advisor_rect.y + 7))
-        ay = self.advisor_rect.y + 24
+        self.virtual.blit(self.f_xs.render(atitle, True, C_GOLD), (self.advisor_rect.x + 80, self.advisor_rect.y + 6))
+        hint_lbl = "[CLICK!]" if adv_hov else "[?]"
+        hint_s = self.f_xs.render(hint_lbl, True, C_BORDER_LIGHT if adv_hov else C_TEXT_MUTED)
+        self.virtual.blit(hint_s, (self.advisor_rect.right - hint_s.get_width() - 6, self.advisor_rect.y + 6))
+        ay = self.advisor_rect.y + 23
         for line in wrap_text(self.advisor_text, self.f_xs, self.advisor_rect.w - 88)[:3]:
             self.virtual.blit(self.f_xs.render(line, True, C_TEXT_MAIN), (self.advisor_rect.x + 80, ay))
             ay += 15
