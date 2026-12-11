@@ -8,6 +8,7 @@ import pygame
 from .audio import SFX
 from .data import TERRAIN, TROOPS
 from .engine import GameEngine, js_round
+from .fx import FX_RNG
 
 
 def get_obstacles(terrain: str) -> Dict[str, Any]:
@@ -73,6 +74,11 @@ class NorthSouthBattle:
         self.state: Optional[Dict[str, Any]] = None
         self._font_10: Optional[pygame.font.Font] = None
         self._font_11: Optional[pygame.font.Font] = None
+        self._fx_layer = pygame.Surface((680, 260), pygame.SRCALPHA)
+        self._hills_surf = pygame.Surface((680, 74), pygame.SRCALPHA)
+        pygame.draw.polygon(self._hills_surf, (20, 35, 25, 115), [(0, 68), (180, 44), (360, 68), (520, 46), (680, 68)])
+        self._prev_pos: Dict[Tuple[str, str], Tuple[float, float]] = {}
+        self._weather_pts: List[Dict[str, Any]] = []
 
     def _ensure_fonts(self) -> None:
         if self._font_10 is None:
@@ -92,6 +98,19 @@ class NorthSouthBattle:
         obs = get_obstacles(pending["terrain"])
         left_squads = make_squads(pending["atkArmy"], pending["atkFaction"], "left", 95)
         right_squads = make_squads(pending["defArmy"], pending["defFaction"], "right", 585)
+
+        w_pick = FX_RNG.choice(["clear", "clear", "rain", "snow", "fog", "wind"])
+        if w_pick == "snow" and pending.get("terrain") not in ("steppe", "mountain", "fortress"):
+            w_pick = "clear"
+
+        self._prev_pos = {}
+        self._weather_pts = []
+        if w_pick == "rain":
+            self._weather_pts = [{"x": FX_RNG.random() * 680, "y": FX_RNG.random() * 260, "spd": 4.5 + FX_RNG.random() * 2.0} for _ in range(55)]
+        elif w_pick == "snow":
+            self._weather_pts = [{"x": FX_RNG.random() * 680, "y": FX_RNG.random() * 260, "spd": 0.5 + FX_RNG.random() * 0.5, "ph": FX_RNG.random() * 6.28} for _ in range(45)]
+        elif w_pick == "wind":
+            self._weather_pts = [{"x": FX_RNG.random() * 680, "y": FX_RNG.random() * 260, "spd": 5.0 + FX_RNG.random() * 3.0, "len": 16 + FX_RNG.randint(0, 16)} for _ in range(18)]
 
         self.state = {
             "pending": pending,
@@ -113,6 +132,9 @@ class NorthSouthBattle:
             "shakeFrames": 0,
             "breachShown": False,
             "finished": False,
+            "fxWeather": w_pick,
+            "fx": [],
+            "fxTimer": 0,
         }
         self.pick_first_alive_squad()
         on_update_hud(self.get_hud_snapshot())
@@ -496,8 +518,8 @@ class NorthSouthBattle:
         ox, oy = 0, 0
         if st["shakeFrames"] > 0:
             st["shakeFrames"] -= 1
-            ox = int(round((random.random() - 0.5) * 5))
-            oy = int(round((random.random() - 0.5) * 5))
+            ox = int(round((FX_RNG.random() - 0.5) * 5))
+            oy = int(round((FX_RNG.random() - 0.5) * 5))
 
         sky = {
             "plains": (41, 70, 107), "steppe": (74, 56, 79),
@@ -510,10 +532,8 @@ class NorthSouthBattle:
         surface.fill(ground.get(terrain, (47, 84, 43)))
         pygame.draw.rect(surface, sky.get(terrain, (41, 70, 107)), (0, 0, W, 68 + oy))
 
-        # Horizon hills
-        hills = pygame.Surface((W, 74), pygame.SRCALPHA)
-        pygame.draw.polygon(hills, (20, 35, 25, 115), [(0, 68), (180, 44), (360, 68), (520, 46), (680, 68)])
-        surface.blit(hills, (ox, oy))
+        # Horizon hills (pre-allocated)
+        surface.blit(self._hills_surf, (ox, oy))
 
         # River & Bridges
         if st["obs"]["riverX"]:
@@ -544,12 +564,56 @@ class NorthSouthBattle:
             pygame.draw.rect(surface, gate_col, gr)
             pygame.draw.rect(surface, (214, 168, 79), gr, 1)
 
+        st["fxTimer"] += 1
+        self._fx_layer.fill((0, 0, 0, 0))
+
         all_sq = sorted([s for s in (*st["leftSquads"], *st["rightSquads"]) if s["count"] > 0], key=lambda s: s["y"])
         for sq in all_sq:
+            key = (sq["side"], sq["type"])
+            prev = self._prev_pos.get(key)
+            moved = prev is not None and math.hypot(sq["x"] - prev[0], sq["y"] - prev[1]) > 0.15
+            self._prev_pos[key] = (sq["x"], sq["y"])
+            if sq["type"] == "cav" and moved and st["fxTimer"] % 3 == 0 and len(st["fx"]) < 60:
+                st["fx"].append({
+                    "kind": "dust",
+                    "x": sq["x"] - sq["dir"] * 10 + (FX_RNG.random() - 0.5) * 6,
+                    "y": sq["y"] + 8 + (FX_RNG.random() - 0.5) * 4,
+                    "vx": -sq["dir"] * 0.3,
+                    "vy": -0.25,
+                    "life": 14,
+                    "maxLife": 14,
+                })
+            if sq["hitFlash"] == 10 and len(st["fx"]) < 60:
+                st["fx"].append({
+                    "kind": "impact",
+                    "x": sq["x"],
+                    "y": sq["y"],
+                    "life": 12,
+                    "maxLife": 12,
+                })
+
             is_sel = not st["autoPlay"] and sq["side"] == st["playerSide"] and sq["type"] == st["selectedType"]
             if is_sel:
                 pygame.draw.ellipse(surface, (255, 216, 77), (int(sq["x"] - 22 + ox), int(sq["y"] + 1 + oy), 44, 18), 2)
             self._draw_live_squad(surface, sq, st["tick"], ox, oy)
+
+        # Render & update dust / impact FX
+        fx_list = st["fx"]
+        for i in range(len(fx_list) - 1, -1, -1):
+            fx = fx_list[i]
+            fx["life"] -= 1
+            if fx["life"] <= 0:
+                fx_list.pop(i)
+                continue
+            frac = fx["life"] / fx["maxLife"]
+            if fx["kind"] == "dust":
+                fx["x"] += fx["vx"]
+                fx["y"] += fx["vy"]
+                r = max(2, int(round(5 - frac * 2)))
+                pygame.draw.circle(self._fx_layer, (148, 124, 92, int(140 * frac)), (int(fx["x"] + ox), int(fx["y"] + oy)), r)
+            else:
+                r = int(round(4 + (1.0 - frac) * 14))
+                pygame.draw.circle(self._fx_layer, (255, 240, 160, int(190 * frac)), (int(fx["x"] + ox), int(fx["y"] + oy)), r, 2)
 
         for pr in st["projectiles"]:
             px = pr["x1"] + (pr["x2"] - pr["x1"]) * pr["t"]
@@ -561,6 +625,29 @@ class NorthSouthBattle:
         for sp in st["sparks"]:
             txt = self._font_11.render(sp["text"], True, (255, 223, 107))
             surface.blit(txt, (int(sp["x"] - 10 + ox), int(sp["y"] - (12 - sp["life"]) + oy - 10)))
+
+        # Battle weather overlay
+        bw = st.get("fxWeather", "clear")
+        if bw == "rain":
+            for wp in self._weather_pts:
+                wp["y"] = (wp["y"] + wp["spd"]) % H
+                wp["x"] = (wp["x"] - 1.2 + W) % W
+                pygame.draw.line(self._fx_layer, (165, 210, 255, 130), (int(wp["x"]), int(wp["y"])), (int(wp["x"]) - 2, int(wp["y"]) + 6), 1)
+        elif bw == "snow":
+            for wp in self._weather_pts:
+                wp["y"] = (wp["y"] + wp["spd"]) % H
+                wp["x"] = (wp["x"] + math.sin(st["fxTimer"] * 0.05 + wp["ph"]) * 0.4 + W) % W
+                pygame.draw.rect(self._fx_layer, (242, 248, 255, 185), (int(wp["x"]), int(wp["y"]), 2, 2))
+        elif bw == "fog":
+            fx_off = int((st["fxTimer"] * 0.4) % 240) - 120
+            pygame.draw.ellipse(self._fx_layer, (218, 230, 242, 38), (fx_off, 95, 340, 64))
+            pygame.draw.ellipse(self._fx_layer, (218, 230, 242, 34), (360 - fx_off, 165, 320, 60))
+        elif bw == "wind":
+            for wp in self._weather_pts:
+                wp["x"] = (wp["x"] + wp["spd"]) % W
+                pygame.draw.line(self._fx_layer, (235, 244, 255, 85), (int(wp["x"]), int(wp["y"])), (int(wp["x"]) + wp["len"], int(wp["y"]) + 1), 1)
+
+        surface.blit(self._fx_layer, (0, 0))
 
         label = (
             f"SIEGE LAYER • {st['pending']['targetName'].upper()}"
@@ -605,6 +692,14 @@ class NorthSouthBattle:
                 pygame.draw.rect(surface, body_col, (x - 3, y, 6, 8))
                 pygame.draw.rect(surface, (242, 198, 160), (x - 2, y - 4, 4, 4))
                 pygame.draw.line(surface, (226, 232, 240), (x + 3 * sq["dir"], y + 8), (x + 6 * sq["dir"], y - 8), 2)
+
+        # Faction banner pole above squad
+        bx = int(sq["x"] + 12 * sq["dir"] + ox)
+        by = int(sq["y"] - 16 + bob + oy)
+        pygame.draw.line(surface, (232, 220, 192), (bx, by), (bx, by + 15), 1)
+        wave = 1 if (tick % 8 < 4) else 0
+        pygame.draw.rect(surface, body_col, (bx + (1 if sq["dir"] > 0 else -7), by + wave, 6, 5))
+        pygame.draw.rect(surface, trim_col, (bx + (1 if sq["dir"] > 0 else -7), by + wave, 6, 1))
 
         lbl = self._font_10.render(f"{sq['type'].upper()}:{sq['count']}", True, (255, 255, 255))
         surface.blit(lbl, (int(sq["x"] - 16 + ox), int(sq["y"] - 22 + oy)))

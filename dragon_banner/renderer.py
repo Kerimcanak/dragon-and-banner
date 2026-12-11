@@ -1,11 +1,11 @@
 # Retro 16-bit Pygame renderer for the Strategic Map and Event Illustrations
 import math
-import random
 from typing import Dict, List, Optional, Tuple
 
 import pygame
 
 from .engine import total_troops
+from .fx import FX_RNG
 from .paths import resource_path
 
 OWNER_COLORS = {
@@ -99,6 +99,8 @@ ASSETS = AssetStore()
 class MapRenderer:
     def __init__(self) -> None:
         self.map_tick = 0
+        self.weather = "clear"
+        self.hover_id: Optional[str] = None
         self.map_popups: List[Dict] = []
         self.map_marches: List[Dict] = []
         self.map_arrows: List[Dict] = []
@@ -114,19 +116,90 @@ class MapRenderer:
             {"x": 280.0, "y": 410, "spd": 0.5, "w": 66},
             {"x": 680.0, "y": 155, "spd": 0.38, "w": 78},
         ]
-        self.weather_particles = [
-            {
-                "x": random.random() * 900,
-                "y": random.random() * 580,
-                "spd": 0.4 + random.random() * 0.8,
-                "drift": (random.random() - 0.5) * 0.4,
-            }
-            for _ in range(28)
-        ]
+        self.weather_particles: List[Dict] = []
+        self.set_weather("clear")
+        self.bird_flock: Optional[Dict] = None
+        self.next_flock_tick = FX_RNG.randint(180, 420)
+
+        self._fx_layer = pygame.Surface((900, 580), pygame.SRCALPHA)
+        self._poly_layer = pygame.Surface((900, 580), pygame.SRCALPHA)
+        self._grid_surf = pygame.Surface((900, 580), pygame.SRCALPHA)
+        for x in range(0, 900, 40):
+            pygame.draw.line(self._grid_surf, (120, 170, 220, 20), (x, 0), (x, 580), 1)
+        for y in range(0, 580, 40):
+            pygame.draw.line(self._grid_surf, (120, 170, 220, 20), (0, y), (900, y), 1)
+
         self._font_11: Optional[pygame.font.Font] = None
         self._font_12: Optional[pygame.font.Font] = None
         self._font_13: Optional[pygame.font.Font] = None
         self._font_14: Optional[pygame.font.Font] = None
+
+    def set_weather(self, weather: str) -> None:
+        self.weather = weather
+        self.weather_particles = []
+        if weather == "rain":
+            for _ in range(80):
+                self.weather_particles.append({
+                    "x": FX_RNG.random() * 900,
+                    "y": FX_RNG.random() * 580,
+                    "spd": 4.2 + FX_RNG.random() * 2.2,
+                    "drift": -1.4 - FX_RNG.random() * 0.6,
+                    "len": 6 + FX_RNG.randint(0, 4),
+                })
+        elif weather == "snow":
+            for _ in range(70):
+                self.weather_particles.append({
+                    "x": FX_RNG.random() * 900,
+                    "y": FX_RNG.random() * 580,
+                    "spd": 0.45 + FX_RNG.random() * 0.55,
+                    "phase": FX_RNG.random() * 6.28,
+                    "amp": 0.25 + FX_RNG.random() * 0.35,
+                })
+        elif weather == "petals":
+            for _ in range(45):
+                self.weather_particles.append({
+                    "x": FX_RNG.random() * 900,
+                    "y": FX_RNG.random() * 580,
+                    "spd": 0.5 + FX_RNG.random() * 0.55,
+                    "phase": FX_RNG.random() * 6.28,
+                    "col": FX_RNG.choice(((255, 183, 213, 175), (255, 208, 226, 165), (245, 160, 196, 170))),
+                })
+        elif weather == "leaves":
+            for _ in range(40):
+                self.weather_particles.append({
+                    "x": FX_RNG.random() * 900,
+                    "y": FX_RNG.random() * 580,
+                    "spd": 0.7 + FX_RNG.random() * 0.7,
+                    "drift": 0.3 + FX_RNG.random() * 0.5,
+                    "phase": FX_RNG.random() * 6.28,
+                    "col": FX_RNG.choice(((235, 128, 48, 185), (204, 74, 48, 180), (168, 102, 46, 175), (240, 176, 62, 180))),
+                })
+        elif weather == "fog":
+            for i in range(6):
+                self.weather_particles.append({
+                    "x": (i * 170.0 + FX_RNG.random() * 60) % 960,
+                    "y": 70.0 + i * 75.0 + FX_RNG.random() * 20,
+                    "w": 220 + FX_RNG.randint(0, 90),
+                    "h": 58 + FX_RNG.randint(0, 26),
+                    "spd": 0.16 + FX_RNG.random() * 0.14,
+                })
+        elif weather == "wind":
+            for _ in range(25):
+                self.weather_particles.append({
+                    "x": FX_RNG.random() * 900,
+                    "y": FX_RNG.random() * 580,
+                    "spd": 5.5 + FX_RNG.random() * 3.5,
+                    "drift": (FX_RNG.random() - 0.5) * 0.4,
+                    "len": 22 + FX_RNG.randint(0, 22),
+                })
+        else:
+            for _ in range(12):
+                self.weather_particles.append({
+                    "x": FX_RNG.random() * 900,
+                    "y": FX_RNG.random() * 580,
+                    "spd": 0.22 + FX_RNG.random() * 0.3,
+                    "drift": (FX_RNG.random() - 0.5) * 0.25,
+                })
 
     def _ensure_fonts(self) -> None:
         if self._font_11 is None:
@@ -176,13 +249,8 @@ class MapRenderer:
         ]
         pygame.draw.polygon(surface, (52, 89, 60), land_poly)
 
-        # Sea grid lines
-        grid_surf = pygame.Surface((W, H), pygame.SRCALPHA)
-        for x in range(0, W, 40):
-            pygame.draw.line(grid_surf, (120, 170, 220, 20), (x, 0), (x, H), 1)
-        for y in range(0, H, 40):
-            pygame.draw.line(grid_surf, (120, 170, 220, 20), (0, y), (W, y), 1)
-        surface.blit(grid_surf, (0, 0))
+        # Sea grid lines (pre-rendered once)
+        surface.blit(self._grid_surf, (0, 0))
 
         # Sea labels
         sea_lbl1 = self._font_13.render("BOHAI SEA", True, (155, 195, 235))
@@ -215,11 +283,11 @@ class MapRenderer:
 
         # 2. Province Polygons
         provs = list(state["provinces"].values())
-        poly_layer = pygame.Surface((W, H), pygame.SRCALPHA)
+        self._poly_layer.fill((0, 0, 0, 0))
         for p in provs:
             col = OWNER_COLORS.get(p["owner"], OWNER_COLORS["rebel"])
             pts = [(int(pt[0]), int(pt[1])) for pt in p["poly"]]
-            pygame.draw.polygon(poly_layer, col["fill"], pts)
+            pygame.draw.polygon(self._poly_layer, col["fill"], pts)
             if p["owner"] == "rebel":
                 # Diagonal hatch inside bounding box masked by polygon
                 xs = [pt[0] for pt in pts]
@@ -234,15 +302,16 @@ class MapRenderer:
                 for d in range(-bh, bw + bh, 12):
                     pygame.draw.line(hatch_s, (30, 32, 36, 115), (d, 0), (d + bh // 2, bh), 2)
                 hatch_s.blit(mask_s, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
-                poly_layer.blit(hatch_s, (min_x, min_y))
-        surface.blit(poly_layer, (0, 0))
+                self._poly_layer.blit(hatch_s, (min_x, min_y))
+        surface.blit(self._poly_layer, (0, 0))
 
         for p in provs:
             col = OWNER_COLORS.get(p["owner"], OWNER_COLORS["rebel"])
             pts = [(int(pt[0]), int(pt[1])) for pt in p["poly"]]
             is_sel = p["id"] == state["selectedId"]
-            bcol = (255, 216, 107) if is_sel else col["border"]
-            bw = 3 if is_sel else 2
+            is_hov = self.hover_id == p["id"] and not is_sel
+            bcol = (255, 216, 107) if is_sel else ((255, 255, 255) if is_hov else col["border"])
+            bw = 3 if is_sel else (2 if is_hov else 2)
             pygame.draw.polygon(surface, bcol, pts, bw)
 
         # 2B. Mountains & Pine Forests
@@ -303,17 +372,36 @@ class MapRenderer:
                     lcol = (255, 107, 91)
                 pygame.draw.line(surface, lcol, (origin["x"], origin["y"]), (target["x"], target["y"]), 3)
 
+        # Prepare single shared FX layer (glows, campfire smoke, clouds, weather, birds)
+        self._fx_layer.fill((0, 0, 0, 0))
+
         # 6. City Nodes & Badges
-        for p in provs:
+        for idx_p, p in enumerate(provs):
             is_sel = p["id"] == state["selectedId"]
+            is_hov = self.hover_id == p["id"] and not is_sel
             is_target = p["id"] in valid_targets
             is_cap = p["id"] == state["capitals"]["ming"] or p["id"] == state["capitals"]["qing"]
             col = OWNER_COLORS.get(p["owner"], OWNER_COLORS["rebel"])
             total = total_troops(p["troops"])
 
+            if is_cap:
+                glow_r = int(round(26 + 3 * math.sin(self.map_tick * 0.08)))
+                pygame.draw.circle(self._fx_layer, (255, 212, 105, 58), (p["x"], p["y"]), glow_r)
+
+            if total >= 120:
+                t1 = (self.map_tick + idx_p * 11) % 36
+                t2 = (self.map_tick + idx_p * 11 + 18) % 36
+                sx_base = p["x"] - 14
+                sy_base = p["y"] - 8
+                pygame.draw.circle(self._fx_layer, (205, 210, 218, max(20, 120 - t1 * 3)), (sx_base - t1 // 6, sy_base - t1 // 2), 3 + t1 // 14)
+                pygame.draw.circle(self._fx_layer, (205, 210, 218, max(20, 120 - t2 * 3)), (sx_base - 3 - t2 // 6, sy_base - t2 // 2), 2 + t2 // 14)
+
             if is_sel or is_target:
                 rcol = (255, 224, 125) if is_sel else ((255, 184, 77) if state["raidModeType"] else (255, 107, 91))
-                pygame.draw.circle(surface, rcol, (p["x"], p["y"]), 20, 3)
+                ring_r = int(round(20 + 2 * math.sin(self.map_tick * 0.12))) if is_sel else 20
+                pygame.draw.circle(surface, rcol, (p["x"], p["y"]), ring_r, 3)
+            elif is_hov:
+                pygame.draw.circle(self._fx_layer, (255, 255, 255, 105), (p["x"], p["y"]), 21, 2)
 
             if state.get("lastFlash") and state["lastFlash"]["provId"] == p["id"] and state["lastFlash"]["timer"] > 0:
                 fcol = (213, 219, 224) if state["lastFlash"]["type"] == "rebel" else (255, 155, 66)
@@ -374,22 +462,84 @@ class MapRenderer:
             pygame.draw.rect(surface, (200, 200, 200), pill_r, 1)
             surface.blit(t_surf, (p["x"] - tw // 2, p["y"] - 28))
 
-        # 7. Drifting Clouds & Seasonal Weather
-        cloud_surf = pygame.Surface((W, H), pygame.SRCALPHA)
+        # 7. Drifting Clouds, Weather & Flying Birds (drawn onto shared _fx_layer)
         for cl in self.map_clouds:
             cl["x"] = (cl["x"] + cl["spd"]) % (W + 100)
             cx = int(round(cl["x"] - 50))
-            pygame.draw.rect(cloud_surf, (12, 24, 46, 56), (cx, cl["y"] + 12, cl["w"], 14))
-            pygame.draw.rect(cloud_surf, (235, 244, 255, 36), (cx + 6, cl["y"], cl["w"] - 14, 10))
-            pygame.draw.rect(cloud_surf, (235, 244, 255, 36), (cx + 16, cl["y"] - 5, cl["w"] - 34, 6))
+            pygame.draw.rect(self._fx_layer, (12, 24, 46, 56), (cx, cl["y"] + 12, cl["w"], 14))
+            pygame.draw.rect(self._fx_layer, (235, 244, 255, 36), (cx + 6, cl["y"], cl["w"] - 14, 10))
+            pygame.draw.rect(self._fx_layer, (235, 244, 255, 36), (cx + 16, cl["y"] - 5, cl["w"] - 34, 6))
 
-        season_cols = [(255, 183, 213, 122), (255, 232, 117, 122), (255, 150, 66, 122), (232, 244, 255, 122)]
-        scol = season_cols[(state.get("turn", 1)) % 4]
-        for wp in self.weather_particles:
-            wp["y"] = (wp["y"] + wp["spd"]) % H
-            wp["x"] = (wp["x"] + wp["drift"] + W) % W
-            pygame.draw.rect(cloud_surf, scol, (int(round(wp["x"])), int(round(wp["y"])), 3, 3))
-        surface.blit(cloud_surf, (0, 0))
+        if self.weather == "rain":
+            for wp in self.weather_particles:
+                wp["y"] = (wp["y"] + wp["spd"]) % H
+                wp["x"] = (wp["x"] + wp["drift"] + W) % W
+                px, py = int(wp["x"]), int(wp["y"])
+                pygame.draw.line(self._fx_layer, (165, 210, 255, 145), (px, py), (px - 2, py + wp["len"]), 1)
+        elif self.weather == "snow":
+            for wp in self.weather_particles:
+                wp["y"] = (wp["y"] + wp["spd"]) % H
+                wp["x"] = (wp["x"] + math.sin(self.map_tick * 0.04 + wp["phase"]) * wp["amp"] + W) % W
+                pygame.draw.rect(self._fx_layer, (242, 248, 255, 195), (int(wp["x"]), int(wp["y"]), 2, 2))
+        elif self.weather == "petals":
+            for wp in self.weather_particles:
+                wp["y"] = (wp["y"] + wp["spd"]) % H
+                wp["x"] = (wp["x"] + math.sin(self.map_tick * 0.05 + wp["phase"]) * 0.75 + 0.35 + W) % W
+                pygame.draw.rect(self._fx_layer, wp["col"], (int(wp["x"]), int(wp["y"]), 3, 2))
+        elif self.weather == "leaves":
+            for wp in self.weather_particles:
+                wp["y"] = (wp["y"] + wp["spd"]) % H
+                wp["x"] = (wp["x"] + wp["drift"] + math.sin(self.map_tick * 0.06 + wp["phase"]) * 0.55 + W) % W
+                pygame.draw.rect(self._fx_layer, wp["col"], (int(wp["x"]), int(wp["y"]), 3, 3))
+        elif self.weather == "fog":
+            for wp in self.weather_particles:
+                wp["x"] = (wp["x"] + wp["spd"]) % (W + 240)
+                fx = int(wp["x"] - 120)
+                pygame.draw.ellipse(self._fx_layer, (218, 230, 242, 42), (fx, int(wp["y"]), wp["w"], wp["h"]))
+        elif self.weather == "wind":
+            for wp in self.weather_particles:
+                wp["x"] = (wp["x"] + wp["spd"]) % W
+                wp["y"] = (wp["y"] + wp["drift"] + H) % H
+                px, py = int(wp["x"]), int(wp["y"])
+                pygame.draw.line(self._fx_layer, (235, 244, 255, 85), (px, py), (px + wp["len"], py + 1), 1)
+        else:
+            for wp in self.weather_particles:
+                wp["y"] = (wp["y"] + wp["spd"]) % H
+                wp["x"] = (wp["x"] + wp["drift"] + W) % W
+                pygame.draw.rect(self._fx_layer, (255, 240, 200, 95), (int(wp["x"]), int(wp["y"]), 2, 2))
+
+        # Flying V-formation birds/cranes (max 1 flock at a time)
+        if self.bird_flock is None and self.map_tick >= self.next_flock_tick:
+            from_left = FX_RNG.random() < 0.5
+            vx = (1.1 + FX_RNG.random() * 0.5) if from_left else -(1.1 + FX_RNG.random() * 0.5)
+            vy = (FX_RNG.random() - 0.5) * 0.45
+            n_birds = FX_RNG.randint(5, 7)
+            self.bird_flock = {
+                "x": -30.0 if from_left else float(W + 30),
+                "y": 90.0 + FX_RNG.random() * 340.0,
+                "vx": vx,
+                "vy": vy,
+                "n": n_birds,
+                "dir": 1 if from_left else -1,
+            }
+            self.next_flock_tick = self.map_tick + FX_RNG.randint(720, 1500)
+
+        if self.bird_flock is not None:
+            fl = self.bird_flock
+            fl["x"] += fl["vx"]
+            fl["y"] += fl["vy"]
+            flap = int(round(math.sin(self.map_tick * 0.3) * 3))
+            for bi in range(fl["n"]):
+                rank = (bi + 1) // 2
+                side = -1 if bi % 2 == 1 else 1
+                bx = int(round(fl["x"] - rank * 11 * fl["dir"]))
+                by = int(round(fl["y"] + side * rank * 7))
+                pygame.draw.line(self._fx_layer, (245, 240, 228, 200), (bx - 4, by + flap), (bx, by), 1)
+                pygame.draw.line(self._fx_layer, (245, 240, 228, 200), (bx, by), (bx + 4, by + flap), 1)
+            if fl["x"] < -120 or fl["x"] > W + 120:
+                self.bird_flock = None
+
+        surface.blit(self._fx_layer, (0, 0))
 
         # 7B. Animated Arrows & Marching Sprites
         for i in range(len(self.map_arrows) - 1, -1, -1):
@@ -453,7 +603,7 @@ class MapRenderer:
                 self.map_popups.pop(i)
 
 
-def draw_event_art(surface: pygame.Surface, art_type: str) -> None:
+def draw_event_art(surface: pygame.Surface, art_type: str, tick: int = 0) -> None:
     W, H = surface.get_size()
     skies = {
         "harvest": (36, 77, 60),
@@ -468,32 +618,143 @@ def draw_event_art(surface: pygame.Surface, art_type: str) -> None:
     pygame.draw.rect(surface, (214, 168, 79), (6, 6, W - 12, H - 12), 2)
 
     if art_type == "harvest":
-        pygame.draw.circle(surface, (255, 216, 77), (W - 65, 36), 20)
+        glow_r = int(round(23 + 2 * math.sin(tick * 0.08)))
+        pygame.draw.circle(surface, (235, 188, 62), (W - 65, 36), glow_r)
+        pygame.draw.circle(surface, (255, 216, 77), (W - 65, 36), 19)
         pygame.draw.rect(surface, (77, 124, 43), (8, H - 44, W - 16, 36))
-        for x in range(24, W - 30, 26):
-            pygame.draw.rect(surface, (230, 184, 76), (x, 96, 8, 22))
-            pygame.draw.rect(surface, (230, 184, 76), (x - 3, 92, 14, 6))
+        for i, x in enumerate(range(24, W - 30, 26)):
+            sway = int(round(math.sin(tick * 0.07 + i * 0.6) * 2))
+            pygame.draw.rect(surface, (230, 184, 76), (x + sway, 96, 8, 22))
+            pygame.draw.rect(surface, (230, 184, 76), (x - 3 + sway, 92, 14, 6))
     elif art_type in ("rebel", "capital"):
         pygame.draw.rect(surface, (28, 18, 18), (8, 88, W - 16, 44))
-        for x in range(60, W - 20, 72):
+        for idx, x in enumerate(range(60, W - 20, 72)):
+            flick = int(round(math.sin(tick * 0.25 + idx * 1.4) * 2))
             pygame.draw.rect(surface, (92, 59, 30), (x, 76, 6, 26))
-            pygame.draw.circle(surface, (255, 107, 43), (x + 3, 72), 10)
-            pygame.draw.circle(surface, (255, 224, 102), (x + 3, 72), 5)
+            pygame.draw.circle(surface, (255, 107 + flick * 12, 43), (x + 3, 72 - (flick > 0)), 10 + (flick > 0))
+            pygame.draw.circle(surface, (255, 224, 102), (x + 3, 72), 5 + (flick < 0))
     elif art_type == "mongol":
-        pygame.draw.circle(surface, (232, 241, 255), (W - 65, 34), 16)
+        # Twinkling stars
+        for sx, sy, phase in ((42, 24, 0.0), (95, 40, 1.3), (140, 22, 2.5), (215, 28, 0.8), (260, 44, 1.9), (320, 24, 3.1)):
+            bright = 180 + int(round(70 * math.sin(tick * 0.1 + phase)))
+            pygame.draw.rect(surface, (bright, bright, 255), (sx, sy, 2, 2))
+        mglow = 19 + int(round(2 * math.sin(tick * 0.07)))
+        pygame.draw.circle(surface, (110, 145, 200), (W - 65, 34), mglow)
+        pygame.draw.circle(surface, (232, 241, 255), (W - 65, 34), 15)
         pygame.draw.rect(surface, (77, 69, 43), (8, H - 40, W - 16, 32))
         pygame.draw.rect(surface, (38, 89, 173), (W // 2 - 21, 32, 42, 26))
         pygame.draw.circle(surface, (255, 255, 255), (W // 2, 45), 7)
     elif art_type == "flood":
         pygame.draw.rect(surface, (45, 76, 102), (8, 76, W - 16, 56))
+        shift = (tick * 2) % 36
         for x in range(16, W - 24, 36):
-            pygame.draw.rect(surface, (108, 180, 232), (x, 92, 24, 5))
-            pygame.draw.rect(surface, (108, 180, 232), (x + 10, 108, 24, 5))
+            wx1 = 16 + ((x - 16 + shift) % (W - 44))
+            wx2 = 16 + ((x + 10 - 16 + shift) % (W - 44))
+            pygame.draw.rect(surface, (108, 180, 232), (wx1, 92, 22, 5))
+            pygame.draw.rect(surface, (108, 180, 232), (wx2, 108, 22, 5))
     else:
         pygame.draw.rect(surface, (242, 223, 179), (60, 22, W - 120, H - 44))
         pygame.draw.rect(surface, (184, 50, 39), (46, 18, 14, H - 36))
         pygame.draw.rect(surface, (184, 50, 39), (W - 60, 18, 14, H - 36))
-        pygame.draw.rect(surface, (184, 50, 39), (W - 102, H - 54, 24, 24))
+        seal_r = pygame.Rect(W - 102, H - 54, 24, 24)
+        shimmer = 184 + int(round(35 * math.sin(tick * 0.1)))
+        pygame.draw.rect(surface, (shimmer, 52, 42), seal_r)
+        pygame.draw.rect(surface, (255, 224, 130), seal_r, 1)
         pygame.draw.rect(surface, (58, 42, 24), (82, 36, W - 180, 6))
         pygame.draw.rect(surface, (58, 42, 24), (82, 52, W - 160, 6))
         pygame.draw.rect(surface, (58, 42, 24), (82, 68, W - 200, 6))
+
+
+_TITLE_CACHE: Dict[str, object] = {}
+
+
+def draw_title_backdrop(surface: pygame.Surface, tick: int) -> None:
+    W, H = surface.get_size()
+    if "sky" not in _TITLE_CACHE:
+        sky = pygame.Surface((W, H))
+        for y in range(H):
+            t = y / max(1, H - 1)
+            r = int(16 + 18 * t)
+            g = int(28 + 30 * t)
+            b = int(58 + 38 * t)
+            pygame.draw.line(sky, (r, g, b), (0, y), (W, y))
+        _TITLE_CACHE["sky"] = sky
+        _TITLE_CACHE["clouds"] = [
+            {"x": FX_RNG.random() * W, "y": 55 + i * 52, "w": 90 + i * 18, "spd": 0.25 + i * 0.08}
+            for i in range(5)
+        ]
+        _TITLE_CACHE["petals"] = [
+            {
+                "x": FX_RNG.random() * W,
+                "y": FX_RNG.random() * H,
+                "spd": 0.65 + FX_RNG.random() * 0.7,
+                "phase": FX_RNG.random() * 6.28,
+            }
+            for _ in range(40)
+        ]
+        _TITLE_CACHE["fx"] = pygame.Surface((W, H), pygame.SRCALPHA)
+        _TITLE_CACHE["flock"] = None
+        _TITLE_CACHE["next_flock"] = 60
+
+    surface.blit(_TITLE_CACHE["sky"], (0, 0))
+    fx = _TITLE_CACHE["fx"]
+    fx.fill((0, 0, 0, 0))
+
+    # Distant parallax mountain layer 1
+    off1 = int((tick * 0.25) % 320)
+    pts1 = [(0, H)]
+    for x in range(-320, W + 321, 80):
+        h_off = 220 + ((abs(x // 80) * 53) % 70)
+        pts1.append((x - off1, H - h_off))
+    pts1.append((W, H))
+    pygame.draw.polygon(surface, (24, 42, 74), pts1)
+
+    # Near parallax mountain layer 2 + Great Wall crenellations
+    off2 = int((tick * 0.5) % 240)
+    pts2 = [(0, H)]
+    wall_pts = []
+    for x in range(-240, W + 241, 60):
+        wy = H - (125 + ((abs(x // 60) * 37) % 45))
+        pts2.append((x - off2, wy))
+        wall_pts.append((x - off2, wy))
+    pts2.append((W, H))
+    pygame.draw.polygon(surface, (18, 33, 58), pts2)
+    if len(wall_pts) >= 2:
+        pygame.draw.lines(surface, (118, 108, 92), False, wall_pts, 4)
+        for wx, wy in wall_pts:
+            if 0 <= wx <= W:
+                pygame.draw.rect(surface, (135, 124, 106), (wx - 3, wy - 6, 6, 5))
+
+    # Drifting clouds
+    for cl in _TITLE_CACHE["clouds"]:
+        cl["x"] = (cl["x"] + cl["spd"]) % (W + 160)
+        cx = int(cl["x"] - 80)
+        pygame.draw.rect(fx, (220, 235, 255, 28), (cx, cl["y"], cl["w"], 12))
+        pygame.draw.rect(fx, (220, 235, 255, 22), (cx + 14, cl["y"] - 6, cl["w"] - 28, 8))
+
+    # Falling petals
+    for pt in _TITLE_CACHE["petals"]:
+        pt["y"] = (pt["y"] + pt["spd"]) % H
+        pt["x"] = (pt["x"] + math.sin(tick * 0.04 + pt["phase"]) * 0.65 + 0.3 + W) % W
+        pygame.draw.rect(fx, (255, 188, 216, 155), (int(pt["x"]), int(pt["y"]), 3, 2))
+
+    # Occasional crane flock
+    if _TITLE_CACHE["flock"] is None and tick >= _TITLE_CACHE["next_flock"]:
+        _TITLE_CACHE["flock"] = {"x": -40.0, "y": 110.0 + FX_RNG.random() * 140.0, "vx": 1.35, "vy": -0.12}
+        _TITLE_CACHE["next_flock"] = tick + FX_RNG.randint(500, 950)
+    fl = _TITLE_CACHE["flock"]
+    if fl is not None:
+        fl["x"] += fl["vx"]
+        fl["y"] += fl["vy"]
+        flap = int(round(math.sin(tick * 0.25) * 3))
+        for i in range(5):
+            rank = (i + 1) // 2
+            side = -1 if i % 2 == 1 else 1
+            bx = int(fl["x"] - rank * 14)
+            by = int(fl["y"] + side * rank * 8)
+            pygame.draw.line(fx, (240, 236, 222, 185), (bx - 5, by + flap), (bx, by), 1)
+            pygame.draw.line(fx, (240, 236, 222, 185), (bx, by), (bx + 5, by + flap), 1)
+        if fl["x"] > W + 120:
+            _TITLE_CACHE["flock"] = None
+
+    surface.blit(fx, (0, 0))

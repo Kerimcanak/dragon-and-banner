@@ -6,6 +6,7 @@ from typing import Any, Callable, Dict, Optional
 import pygame
 
 from .audio import SFX
+from .fx import FX_RNG
 
 
 class NorthSouthRaid:
@@ -16,6 +17,8 @@ class NorthSouthRaid:
         self._font_10: Optional[pygame.font.Font] = None
         self._font_11: Optional[pygame.font.Font] = None
         self._font_12: Optional[pygame.font.Font] = None
+        self._coin_fx: list = []
+        self._fx_layer = pygame.Surface((680, 260), pygame.SRCALPHA)
 
     def _ensure_fonts(self) -> None:
         if self._font_9 is None:
@@ -32,6 +35,7 @@ class NorthSouthRaid:
     ) -> None:
         self.stop()
         self.active = True
+        self._coin_fx = []
 
         total_raiders = pending["raiders"].get("inf", 0) + pending["raiders"].get("arc", 0) + pending["raiders"].get("cav", 0)
         total_def = pending["defenders"].get("inf", 0) + pending["defenders"].get("arc", 0)
@@ -317,15 +321,55 @@ class NorthSouthRaid:
         rlbl = self._font_10.render(f"RAIDERS:{st['raidersHp']}", True, (255, 255, 255))
         surface.blit(rlbl, (int(st["raiderX"] - 24), int(st["raiderY"] - 24)))
 
+        self._fx_layer.fill((0, 0, 0, 0))
+        for w in st["wagons"]:
+            if not w["looted"]:
+                continue
+            wy_base = w["y"] - 14 if is_caravan else 112
+            # Smoke puffs rising above looted wagon/building
+            s_off = (st["tick"] + w["idx"] * 7) % 24
+            pygame.draw.circle(self._fx_layer, (190, 195, 205, max(20, 125 - s_off * 4)), (w["x"] - 4, wy_base - 8 - s_off), 5)
+            pygame.draw.circle(self._fx_layer, (175, 180, 190, max(20, 110 - s_off * 4)), (w["x"] + 6, wy_base - 14 - s_off), 4)
+            # Flickering flames
+            for fi in range(3):
+                fh = 5 + FX_RNG.randint(0, 5)
+                fx_x = w["x"] - 12 + fi * 10 + FX_RNG.randint(-1, 1)
+                fcol = (255, 110, 32) if fi % 2 == 0 else (255, 214, 62)
+                pygame.draw.rect(surface, fcol, (fx_x, wy_base - fh + 2, 5, fh))
+
         for pr in st["projectiles"]:
             px = pr["x1"] + (pr["x2"] - pr["x1"]) * pr["t"]
             py = pr["y1"] + (pr["y2"] - pr["y1"]) * pr["t"] - math.sin(pr["t"] * math.pi) * 20
             pygame.draw.rect(surface, (255, 209, 102), (int(px - 3), int(py - 1), 7, 2))
 
         for sp in st["sparks"]:
+            if sp["text"].endswith("g!") and sp["life"] >= 26 and not sp.get("_coinSpawned"):
+                sp["_coinSpawned"] = True
+                for _ in range(8):
+                    if len(self._coin_fx) < 40:
+                        self._coin_fx.append({
+                            "x": float(sp["x"]),
+                            "y": float(sp["y"] - 10),
+                            "vx": (FX_RNG.random() - 0.5) * 3.2,
+                            "vy": -1.8 - FX_RNG.random() * 1.6,
+                            "life": 24,
+                        })
             scol = (123, 227, 158) if "g" in sp["text"] else (255, 223, 107)
             stxt = self._font_12.render(sp["text"], True, scol)
             surface.blit(stxt, (int(sp["x"] - 14), int(sp["y"] - (20 - sp["life"]) * 0.5 - 12)))
+
+        for i in range(len(self._coin_fx) - 1, -1, -1):
+            cp = self._coin_fx[i]
+            cp["life"] -= 1
+            if cp["life"] <= 0:
+                self._coin_fx.pop(i)
+                continue
+            cp["x"] += cp["vx"]
+            cp["y"] += cp["vy"]
+            cp["vy"] += 0.16
+            pygame.draw.rect(surface, (255, 224, 92), (int(cp["x"]), int(cp["y"]), 3, 3))
+
+        surface.blit(self._fx_layer, (0, 0))
 
         title = (
             f"SUPPLY CARAVAN RAID • {st['pending']['targetName'].upper()}"

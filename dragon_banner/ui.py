@@ -1,16 +1,16 @@
 # Pygame UI Controller: Screens, KOEI-style 3D Beveled Panels, Modals, and Windowed/Fullscreen Display
 import math
-import random
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pygame
 
-from .audio import BGM, SFX
+from .audio import AMBIENCE, BGM, SFX
 from .battle import NorthSouthBattle
 from .data import SEASONS, TERRAIN, TROOPS
 from .engine import GameEngine, total_troops
+from .fx import FX_RNG, RUMORS, SEASON_FLAVOR, WEATHER_LABELS, roll_weather
 from .raid import NorthSouthRaid
-from .renderer import ASSETS, MapRenderer, draw_event_art, draw_star
+from .renderer import ASSETS, MapRenderer, draw_event_art, draw_star, draw_title_backdrop
 
 LOGICAL_W = 1280
 LOGICAL_H = 760
@@ -64,6 +64,17 @@ def wrap_text(text: str, font: pygame.font.Font, max_w: int) -> List[str]:
     return lines
 
 
+def blit_aspect_fit(surface: pygame.Surface, img: pygame.Surface, rect: pygame.Rect) -> None:
+    iw, ih = img.get_size()
+    if iw <= 0 or ih <= 0:
+        return
+    scale = min(rect.w / iw, rect.h / ih)
+    nw = max(1, int(round(iw * scale)))
+    nh = max(1, int(round(ih * scale)))
+    scaled = pygame.transform.smoothscale(img, (nw, nh))
+    surface.blit(scaled, (rect.centerx - nw // 2, rect.centery - nh // 2))
+
+
 def draw_koei_box(surface: pygame.Surface, rect: pygame.Rect, bg=C_PANEL_BOT) -> None:
     pygame.draw.rect(surface, bg, rect)
     pygame.draw.rect(surface, C_BORDER_OUTER, rect.inflate(4, 4), 2)
@@ -113,6 +124,8 @@ def draw_retro_btn(
     pygame.draw.line(surface, bot_c, rect.bottomleft, rect.bottomright, 2)
     pygame.draw.line(surface, bot_c, rect.topright, rect.bottomright, 2)
 
+    prev_clip = surface.get_clip()
+    surface.set_clip(rect.inflate(-6, -4))
     if sublabel:
         s1 = font.render(label, True, txt_c)
         s2 = font.render(sublabel, True, C_GOLD if not disabled else txt_c)
@@ -121,6 +134,7 @@ def draw_retro_btn(
     else:
         s1 = font.render(label, True, txt_c)
         surface.blit(s1, (rect.centerx - s1.get_width() // 2, rect.centery - s1.get_height() // 2))
+    surface.set_clip(prev_clip)
 
 
 MING_PLAYLIST = [
@@ -233,10 +247,30 @@ class DragonBannerApp:
         self.map_rect = pygame.Rect(16, 66, 900, 580)
         self.battle_canvas_rect = pygame.Rect(0, 0, 680, 260)
 
-        # Prebuild CRT scanline overlay
+        # Prebuild CRT scanline overlay & shared small UI overlays
         self.crt_overlay = pygame.Surface((LOGICAL_W, LOGICAL_H), pygame.SRCALPHA)
         for y in range(0, LOGICAL_H, 3):
             pygame.draw.line(self.crt_overlay, (0, 0, 0, 34), (0, y), (LOGICAL_W, y), 1)
+        self._leg_bg = pygame.Surface((460, 22), pygame.SRCALPHA)
+        self._leg_bg.fill((9, 19, 38, 210))
+        self._rumor_bar = pygame.Surface((410, 22), pygame.SRCALPHA)
+
+        # Liveliness & ambient visual/audio state
+        self.weather = "clear"
+        self.last_season_key: Optional[Tuple[int, int, int]] = None
+        self.season_card_until = 0
+        self.season_card_text: Tuple[str, str] = ("", "")
+        self.displayed_gold: Optional[float] = None
+        self.gold_flash_until = 0
+        self.gold_flash_col = C_GOOD
+        self.last_advisor_change = pygame.time.get_ticks()
+        self.next_chatter_ms = FX_RNG.uniform(30000.0, 50000.0)
+        self.rumor_text = FX_RNG.choice(RUMORS)
+        self.rumor_x = 410.0
+        self.last_hover_key: Optional[Tuple[int, int, int, int]] = None
+        self.frame_tick = 0
+        self.last_frame_ms = pygame.time.get_ticks()
+        self._last_dt_ms = 16.0
 
     def toggle_fullscreen(self) -> None:
         self.fullscreen = not self.fullscreen
@@ -267,6 +301,7 @@ class DragonBannerApp:
     def set_advisor(self, emotion: str, text: str) -> None:
         self.advisor_emotion = emotion or "happy"
         self.advisor_text = text
+        self.last_advisor_change = pygame.time.get_ticks()
 
     def get_faction_label(self, faction: str, prov_or_type: Any = None) -> str:
         if faction != "rebel":
@@ -370,7 +405,7 @@ class DragonBannerApp:
                 else "By 1644, keep 50g in reserve to pay Wu Sangui's Guan-Ning veterans at Shanhai Pass!",
             ),
         ])
-        return random.choice(pool)
+        return FX_RNG.choice(pool)
 
     def open_load_modal(self, return_modal: Optional[str] = None) -> None:
         SFX.click()
@@ -418,6 +453,8 @@ class DragonBannerApp:
         self.battle_queue = []
         self.modal_mode = None
         self.screen_mode = "game"
+        self.displayed_gold = None
+        self.last_season_key = None
         self.play_map_music(st["playerFaction"])
         self.set_advisor("happy", f"Campaign resumed at {SEASONS[st['seasonIdx']]} {st['year']}, my Lord.")
         self.show_banner("Campaign loaded!", 2000)
@@ -443,6 +480,8 @@ class DragonBannerApp:
         self.play_map_music(faction)
         self.screen_mode = "game"
         self.modal_mode = None
+        self.displayed_gold = None
+        self.last_season_key = None
         self.set_advisor(
             "determined",
             "The Eight Banners stand ready at Mukden! Let us breach the Pass."
@@ -682,7 +721,7 @@ class DragonBannerApp:
         if pending.get("kind") == "raid":
             self.modal_mode = "raid"
             SFX.raid_tune()
-            BGM.play(random.choice(["raid_procedural", "alamuhan", "oroqen_song"]))
+            BGM.play(FX_RNG.choice(["raid_procedural", "alamuhan", "oroqen_song"]))
             is_caravan = pending["raidType"] == "caravan"
             v_name = pending.get("villageName") or f"{pending['targetName']} Village"
             intro = (
@@ -731,7 +770,7 @@ class DragonBannerApp:
         self.modal_mode = "battle"
         is_initial_siege = total_troops(pending["defArmy"]) == 0 and pending["wall"] > 0
         SFX.battle_fanfare(is_initial_siege)
-        BGM.play("ambush_rock" if is_initial_siege else random.choice(["shimian_maifu", "gadamerin"]))
+        BGM.play("ambush_rock" if is_initial_siege else FX_RNG.choice(["shimian_maifu", "gadamerin"]))
         self.battle_log_lines.append((
             f"Tactical AI Battle at {pending['targetName']}! Toggle AUTO-PLAY OFF for manual control, or FAST RESOLVE to skip.",
             C_TEXT_MAIN,
@@ -748,6 +787,9 @@ class DragonBannerApp:
             target_p = self.engine.get_state()["provinces"].get(report["targetId"])
             if target_p:
                 self.map_renderer.add_map_flame(target_p)
+                if report.get("attackerWon"):
+                    SFX.capture_sting()
+                    self.map_renderer.add_map_popup(target_p["x"], target_p["y"] - 42, "CAPTURED!", (255, 216, 77))
             if report.get("followUpBattle"):
                 self.battle_queue.insert(0, report["followUpBattle"])
             self.battle_finished = True
@@ -870,6 +912,18 @@ class DragonBannerApp:
         raw = int(round((ratio * max_val) / 5.0)) * 5
         self.send_vals[key] = max(0, min(max_val, raw))
 
+    def province_at(self, mx: float, my: float) -> Optional[Dict[str, Any]]:
+        st = self.engine.get_state()
+        if not st:
+            return None
+        for p in st["provinces"].values():
+            if math.hypot(mx - p["x"], my - p["y"]) <= 24:
+                return p
+        for p in st["provinces"].values():
+            if point_in_poly(mx, my, p["poly"]):
+                return p
+        return None
+
     def on_mouse_down(self, vx: int, vy: int) -> None:
         # 1. Active modal buttons take priority
         for rect, cb in self.buttons:
@@ -910,16 +964,7 @@ class DragonBannerApp:
                 return
             mx = vx - self.map_rect.x
             my = vy - self.map_rect.y
-            clicked = None
-            for p in st["provinces"].values():
-                if math.hypot(mx - p["x"], my - p["y"]) <= 24:
-                    clicked = p
-                    break
-            if not clicked:
-                for p in st["provinces"].values():
-                    if point_in_poly(mx, my, p["poly"]):
-                        clicked = p
-                        break
+            clicked = self.province_at(mx, my)
             if not clicked:
                 return
             SFX.select_city()
@@ -937,9 +982,33 @@ class DragonBannerApp:
             st["selectedId"] = clicked["id"]
 
     def update(self) -> None:
+        now = pygame.time.get_ticks()
+        dt = max(1.0, min(100.0, float(now - self.last_frame_ms)))
+        self.last_frame_ms = now
+        self._last_dt_ms = dt
+        self.frame_tick += 1
+
         BGM.update()
+        if self.modal_mode == "battle":
+            AMBIENCE.set_scene("battle", self.weather)
+        elif self.modal_mode == "raid":
+            AMBIENCE.set_scene("raid", self.weather)
+        elif self.screen_mode == "game":
+            AMBIENCE.set_scene("map", self.weather)
+        else:
+            AMBIENCE.set_scene("menu", "clear")
+        AMBIENCE.update(dt, SFX.is_muted())
+
         if self.screen_mode == "game":
             self.update_ai_playback()
+            if self.modal_mode is None and not self.ai_turn_busy:
+                if now - self.last_advisor_change > self.next_chatter_ms:
+                    st = self.engine.get_state()
+                    if st:
+                        emo, txt = self.get_situational_advice(st)
+                        self.set_advisor(emo, txt)
+                        SFX.advisor_voice()
+                        self.next_chatter_ms = FX_RNG.uniform(30000.0, 50000.0)
         if self.modal_mode == "battle":
             self.ns_battle.update(pygame.key.get_pressed())
         elif self.modal_mode == "raid":
@@ -950,7 +1019,10 @@ class DragonBannerApp:
         self.slider_rects = {}
         mouse_pos = self.window_to_virtual(pygame.mouse.get_pos())
 
-        self.virtual.fill(C_BG_DEEP)
+        if self.screen_mode in ("splash", "title"):
+            draw_title_backdrop(self.virtual, self.frame_tick)
+        else:
+            self.virtual.fill(C_BG_DEEP)
 
         if self.screen_mode == "splash":
             self.render_splash(mouse_pos)
@@ -971,6 +1043,16 @@ class DragonBannerApp:
             self.render_menu_modal(mouse_pos)
         elif self.modal_mode in ("save", "load"):
             self.render_saveload_modal(mouse_pos)
+
+        hov_key = None
+        for rect, _cb in self.buttons:
+            if rect.collidepoint(mouse_pos):
+                hov_key = (rect.x, rect.y, rect.w, rect.h)
+                break
+        if hov_key != self.last_hover_key:
+            if hov_key is not None:
+                SFX.hover()
+            self.last_hover_key = hov_key
 
         if self.crt_on:
             self.virtual.blit(self.crt_overlay, (0, 0))
@@ -993,7 +1075,13 @@ class DragonBannerApp:
         badge = self.f_xs.render("1636 AD • IMPERIAL CHRONICLE", True, C_GOLD)
         self.virtual.blit(badge, (panel.centerx - badge.get_width() // 2, panel.y + 28))
 
-        t1 = self.f_title.render("DRAGON & BANNER", True, C_BORDER_LIGHT)
+        pulse = 0.5 + 0.5 * math.sin(self.frame_tick * 0.06)
+        title_col = (
+            int(C_BORDER_LIGHT[0] + (255 - C_BORDER_LIGHT[0]) * pulse),
+            int(C_BORDER_LIGHT[1] + (242 - C_BORDER_LIGHT[1]) * pulse),
+            int(C_BORDER_LIGHT[2] + (180 - C_BORDER_LIGHT[2]) * pulse),
+        )
+        t1 = self.f_title.render("DRAGON & BANNER", True, title_col)
         self.virtual.blit(t1, (panel.centerx - t1.get_width() // 2, panel.y + 68))
 
         sub = self.f_h3.render("THE MING – QING TRANSITION", True, C_TEXT_MAIN)
@@ -1034,7 +1122,13 @@ class DragonBannerApp:
 
         badge = self.f_xs.render("1636 AD • CHOOSE YOUR DYNASTY", True, C_GOLD)
         self.virtual.blit(badge, (panel.centerx - badge.get_width() // 2, panel.y + 22))
-        t1 = self.f_title.render("DRAGON & BANNER", True, C_BORDER_LIGHT)
+        pulse = 0.5 + 0.5 * math.sin(self.frame_tick * 0.06)
+        title_col = (
+            int(C_BORDER_LIGHT[0] + (255 - C_BORDER_LIGHT[0]) * pulse),
+            int(C_BORDER_LIGHT[1] + (242 - C_BORDER_LIGHT[1]) * pulse),
+            int(C_BORDER_LIGHT[2] + (180 - C_BORDER_LIGHT[2]) * pulse),
+        )
+        t1 = self.f_title.render("DRAGON & BANNER", True, title_col)
         self.virtual.blit(t1, (panel.centerx - t1.get_width() // 2, panel.y + 48))
         sub = self.f_h3.render("THE MING – QING TRANSITION", True, C_TEXT_MAIN)
         self.virtual.blit(sub, (panel.centerx - sub.get_width() // 2, panel.y + 92))
@@ -1111,6 +1205,42 @@ class DragonBannerApp:
         if not st:
             return
         no_modal = self.modal_mode is None
+        now = pygame.time.get_ticks()
+
+        # Season change detection -> roll weather, update ambience, show season card
+        s_key = (st["year"], st["seasonIdx"], st["turn"])
+        if s_key != self.last_season_key:
+            self.last_season_key = s_key
+            self.weather = roll_weather(st["seasonIdx"])
+            self.map_renderer.set_weather(self.weather)
+            AMBIENCE.set_scene("map", self.weather)
+            flavor = FX_RNG.choice(SEASON_FLAVOR[st["seasonIdx"]])
+            self.season_card_text = (
+                f"{SEASONS[st['seasonIdx']]} {st['year']}",
+                f"{flavor}  |  {WEATHER_LABELS[self.weather]}",
+            )
+            self.season_card_until = now + 2600
+
+        # Animated gold counter
+        real_gold = float(st["gold"][st["playerFaction"]])
+        if self.displayed_gold is None:
+            self.displayed_gold = real_gold
+        else:
+            diff = real_gold - self.displayed_gold
+            if abs(diff) >= 1.0:
+                if now > self.gold_flash_until and abs(diff) >= 2.0:
+                    if diff > 0:
+                        self.gold_flash_col = C_GOOD
+                        self.gold_flash_until = now + 700
+                        SFX.coin()
+                    else:
+                        self.gold_flash_col = C_DANGER
+                        self.gold_flash_until = now + 700
+                self.displayed_gold += diff * 0.15
+                if abs(real_gold - self.displayed_gold) < 1.0:
+                    self.displayed_gold = real_gold
+            else:
+                self.displayed_gold = real_gold
 
         # 1. Top Bar
         top_r = pygame.Rect(16, 10, LOGICAL_W - 32, 46)
@@ -1130,8 +1260,9 @@ class DragonBannerApp:
         fb_t = self.f_xs.render(st["playerFaction"].upper(), True, (255, 255, 255))
         self.virtual.blit(fb_t, (fb_r.centerx - fb_t.get_width() // 2, fb_r.centery - fb_t.get_height() // 2))
 
+        gold_col = self.gold_flash_col if now < self.gold_flash_until else C_GOLD
         stats = [
-            ("GOLD", f"{st['gold'][st['playerFaction']]}g", C_GOLD),
+            ("GOLD", f"{int(round(self.displayed_gold))}g", gold_col),
             ("ORDERS", f"{st['ordersLeft']}/3", C_TEXT_MAIN),
             ("CITIES", str(len(self.engine.get_faction_provinces(st["playerFaction"]))), C_TEXT_MAIN),
             ("TROOPS", str(self.engine.get_faction_troop_count(st["playerFaction"])), C_TEXT_MAIN),
@@ -1172,20 +1303,22 @@ class DragonBannerApp:
                 self.buttons.append((tr, t_cb))
             bx -= 59
 
-        # 2. Map Frame
+        # 2. Map Frame + Hover Province Hit Test
         self.map_rect = pygame.Rect(16, 66, 900, 580)
+        hov_prov = None
+        if no_modal and self.map_rect.collidepoint(mouse_pos):
+            hov_prov = self.province_at(mouse_pos[0] - self.map_rect.x, mouse_pos[1] - self.map_rect.y)
+        self.map_renderer.hover_id = hov_prov["id"] if hov_prov else None
+
         draw_koei_box(self.virtual, self.map_rect, C_PANEL_BOT)
         sel = st["provinces"].get(st["selectedId"])
         valid_targets = self.get_valid_map_targets(st, sel)
-        if pygame.time.get_ticks() % 2 == 0 or True:
-            self.map_renderer.draw_map(self.map_surface, st, valid_targets)
+        self.map_renderer.draw_map(self.map_surface, st, valid_targets)
         self.virtual.blit(self.map_surface, self.map_rect.topleft)
 
         # Map Legend
         leg_r = pygame.Rect(self.map_rect.x + 10, self.map_rect.bottom - 30, 460, 22)
-        leg_bg = pygame.Surface(leg_r.size, pygame.SRCALPHA)
-        leg_bg.fill((9, 19, 38, 210))
-        self.virtual.blit(leg_bg, leg_r.topleft)
+        self.virtual.blit(self._leg_bg, leg_r.topleft)
         pygame.draw.rect(self.virtual, C_BORDER_DARK, leg_r, 1)
         leg_items = [("Ming", C_MING, "dot"), ("Qing", C_QING, "dot"), ("Rebels/Tribes", C_REBEL, "dot"), ("Fortified", C_TEXT_MAIN, "fort"), ("Capital", C_GOLD, "star")]
         lx = leg_r.x + 10
@@ -1200,12 +1333,67 @@ class DragonBannerApp:
             self.virtual.blit(ls, (lx + 14, leg_r.centery - ls.get_height() // 2))
             lx += ls.get_width() + 26
 
+        # Rumor Ticker Bar (to the right of legend, pure ASCII)
+        rumor_r = pygame.Rect(self.map_rect.x + 480, self.map_rect.bottom - 30, 410, 22)
+        self._rumor_bar.fill((9, 19, 38, 210))
+        r_str = f"RUMORS: {self.rumor_text}"
+        r_surf = self.f_xs.render(r_str, True, C_BORDER_LIGHT)
+        self.rumor_x -= 40.0 * (self._last_dt_ms / 1000.0)
+        if self.rumor_x < -r_surf.get_width() - 20:
+            self.rumor_text = FX_RNG.choice(RUMORS)
+            self.rumor_x = float(rumor_r.w + 10)
+        self._rumor_bar.blit(r_surf, (int(self.rumor_x), (22 - r_surf.get_height()) // 2))
+        self.virtual.blit(self._rumor_bar, rumor_r.topleft)
+        pygame.draw.rect(self.virtual, C_BORDER_DARK, rumor_r, 1)
+
+        # Map Hover Tooltip (pure ASCII, clamped inside map_rect)
+        if hov_prov is not None:
+            o_lbl = self.get_faction_label(hov_prov["owner"], hov_prov)
+            w_str = f"Wall: {hov_prov['wall']}/{hov_prov['maxWall']}" if hov_prov["maxWall"] > 0 else "Open"
+            t_lbl = TERRAIN[hov_prov["terrain"]]["label"]
+            l1 = f"{hov_prov['name']} ({o_lbl})"
+            l2 = f"Troops: {total_troops(hov_prov['troops'])} | {w_str} | {t_lbl}"
+            s1 = self.f_xs.render(l1, True, C_BORDER_LIGHT)
+            s2 = self.f_xs.render(l2, True, C_TEXT_MAIN)
+            tw = max(s1.get_width(), s2.get_width()) + 16
+            th = 38
+            tx = min(self.map_rect.right - tw - 6, max(self.map_rect.x + 6, mouse_pos[0] + 14))
+            ty = min(self.map_rect.bottom - th - 36, max(self.map_rect.y + 6, mouse_pos[1] - th - 6))
+            tr = pygame.Rect(tx, ty, tw, th)
+            draw_koei_box(self.virtual, tr, (12, 22, 42))
+            self.virtual.blit(s1, (tr.x + 8, tr.y + 5))
+            self.virtual.blit(s2, (tr.x + 8, tr.y + 20))
+
         # Map Banner
-        if self.banner_text and pygame.time.get_ticks() < self.banner_until:
+        if self.banner_text and now < self.banner_until:
             bs = self.f_md.render(self.banner_text, True, C_BORDER_LIGHT)
             br = pygame.Rect(self.map_rect.centerx - bs.get_width() // 2 - 16, self.map_rect.y + 14, bs.get_width() + 32, 30)
             draw_koei_box(self.virtual, br, (12, 22, 42))
             self.virtual.blit(bs, (br.x + 16, br.y + 7))
+
+        # Sliding Season Card (drawn after map, before right panel, non-blocking)
+        if now < self.season_card_until:
+            total_ms = 2600.0
+            elapsed = total_ms - float(self.season_card_until - now)
+            if elapsed < 300.0:
+                prog = elapsed / 300.0
+                ease = 1.0 - (1.0 - prog) * (1.0 - prog)
+            elif elapsed > total_ms - 300.0:
+                prog = (total_ms - elapsed) / 300.0
+                ease = 1.0 - (1.0 - prog) * (1.0 - prog)
+            else:
+                ease = 1.0
+            card_w, card_h = 520, 68
+            cy = int(round((self.map_rect.y - card_h - 10) + ease * (card_h + 26)))
+            card_r = pygame.Rect(self.map_rect.centerx - card_w // 2, cy, card_w, card_h)
+            prev_c = self.virtual.get_clip()
+            self.virtual.set_clip(self.map_rect)
+            draw_koei_box(self.virtual, card_r, (16, 30, 58))
+            st1 = self.f_h2.render(self.season_card_text[0], True, C_GOLD)
+            st2 = self.f_xs.render(self.season_card_text[1], True, C_TEXT_MAIN)
+            self.virtual.blit(st1, (card_r.centerx - st1.get_width() // 2, card_r.y + 12))
+            self.virtual.blit(st2, (card_r.centerx - st2.get_width() // 2, card_r.y + 40))
+            self.virtual.set_clip(prev_c)
 
         # 3. Right Command Panel
         cmd_r = pygame.Rect(928, 66, 336, 580)
@@ -1217,7 +1405,10 @@ class DragonBannerApp:
         draw_koei_box(self.virtual, log_r, C_PANEL_BOT)
         lh = self.f_xs.render("IMPERIAL CHRONICLE & SCOUT REPORTS", True, C_GOLD)
         self.virtual.blit(lh, (log_r.x + 12, log_r.y + 6))
+        prev_clip = self.virtual.get_clip()
+        self.virtual.set_clip(log_r.inflate(-16, -8))
         ly = log_r.y + 24
+        max_lw = log_r.w - 24
         for entry in st["logs"][:4]:
             lcol = (
                 C_GOOD if entry["type"] == "good"
@@ -1225,11 +1416,12 @@ class DragonBannerApp:
                       else ((255, 130, 120) if entry["type"] in ("battle", "rebel") else C_TEXT_MAIN))
             )
             txt = f"[T{entry['turn']} {entry['stamp']}] {entry['text']}"
-            if len(txt) > 142:
-                txt = txt[:139] + "..."
+            while len(txt) > 10 and self.f_xs.size(txt)[0] > max_lw:
+                txt = txt[:-4] + "..."
             ls = self.f_xs.render(txt, True, lcol)
             self.virtual.blit(ls, (log_r.x + 12, ly))
             ly += 16
+        self.virtual.set_clip(prev_clip)
 
     def render_command_panel(
         self,
@@ -1240,22 +1432,26 @@ class DragonBannerApp:
         no_modal: bool,
     ) -> None:
         # Advisor Box (clickable for random advice, with hover highlight)
-        self.advisor_rect = pygame.Rect(cmd_r.x + 10, cmd_r.y + 10, cmd_r.w - 20, 78)
+        self.advisor_rect = pygame.Rect(cmd_r.x + 10, cmd_r.y + 8, cmd_r.w - 20, 82)
         adv_hov = no_modal and self.advisor_rect.collidepoint(mouse_pos)
         pygame.draw.rect(self.virtual, (34, 62, 108) if adv_hov else C_PANEL_INNER, self.advisor_rect)
         pygame.draw.rect(self.virtual, C_BORDER_LIGHT if adv_hov else C_BORDER_DARK, self.advisor_rect, 2 if adv_hov else 1)
+        prev_clip = self.virtual.get_clip()
+        self.virtual.set_clip(self.advisor_rect.inflate(-4, -4))
         p_img = ASSETS.get_portrait(f"{st['playerFaction']}_{self.advisor_emotion}")
         if p_img:
-            self.virtual.blit(pygame.transform.scale(p_img, (64, 64)), (self.advisor_rect.x + 7, self.advisor_rect.y + 7))
+            bob_y = int(round(math.sin(self.frame_tick * 0.05) * 1.5))
+            blit_aspect_fit(self.virtual, p_img, pygame.Rect(self.advisor_rect.x + 6, self.advisor_rect.y + 5 + bob_y, 56, 72))
         atitle = "QING BANNER COUNSELOR" if st["playerFaction"] == "qing" else "MING COURT COUNSELOR"
-        self.virtual.blit(self.f_xs.render(atitle, True, C_GOLD), (self.advisor_rect.x + 80, self.advisor_rect.y + 6))
+        self.virtual.blit(self.f_xs.render(atitle, True, C_GOLD), (self.advisor_rect.x + 70, self.advisor_rect.y + 6))
         hint_lbl = "[CLICK!]" if adv_hov else "[?]"
         hint_s = self.f_xs.render(hint_lbl, True, C_BORDER_LIGHT if adv_hov else C_TEXT_MUTED)
         self.virtual.blit(hint_s, (self.advisor_rect.right - hint_s.get_width() - 6, self.advisor_rect.y + 6))
         ay = self.advisor_rect.y + 23
-        for line in wrap_text(self.advisor_text, self.f_xs, self.advisor_rect.w - 88)[:3]:
-            self.virtual.blit(self.f_xs.render(line, True, C_TEXT_MAIN), (self.advisor_rect.x + 80, ay))
+        for line in wrap_text(self.advisor_text, self.f_xs, self.advisor_rect.w - 78)[:3]:
+            self.virtual.blit(self.f_xs.render(line, True, C_TEXT_MAIN), (self.advisor_rect.x + 70, ay))
             ay += 15
+        self.virtual.set_clip(prev_clip)
 
         if not p:
             return
@@ -1304,8 +1500,11 @@ class DragonBannerApp:
             cr = pygame.Rect(cx, cy, 152, 34)
             pygame.draw.rect(self.virtual, C_PANEL_INNER, cr)
             pygame.draw.rect(self.virtual, (60, 88, 130), cr, 1)
+            prev_c = self.virtual.get_clip()
+            self.virtual.set_clip(cr.inflate(-4, -2))
             self.virtual.blit(self.f_xs.render(clbl, True, C_TEXT_MUTED), (cx + 6, cy + 3))
             self.virtual.blit(self.f_xs.render(cval, True, cvcol), (cx + 6, cy + 17))
+            self.virtual.set_clip(prev_c)
 
         # Garrison Box
         gr = pygame.Rect(cmd_r.x + 12, cmd_r.y + 230, cmd_r.w - 24, 72)
@@ -1424,7 +1623,7 @@ class DragonBannerApp:
             if no_modal:
                 self.buttons.append((cbtn, on_cancel))
         else:
-            fn_r = pygame.Rect(cmd_r.x + 12, oy, cmd_r.w - 24, 96)
+            fn_r = pygame.Rect(cmd_r.x + 12, oy, cmd_r.w - 24, 118)
             pygame.draw.rect(self.virtual, C_PANEL_INNER, fn_r)
             pygame.draw.rect(self.virtual, C_BORDER_DARK, fn_r, 1)
             msg = (
@@ -1434,10 +1633,13 @@ class DragonBannerApp:
                 if p["owner"] == "rebel"
                 else f"Controlled by {p['owner'].upper()}. Select an adjacent friendly province and click MARCH / ATTACK to invade."
             )
+            prev_c = self.virtual.get_clip()
+            self.virtual.set_clip(fn_r.inflate(-4, -4))
             ny = fn_r.y + 10
             for line in wrap_text(msg, self.f_xs, fn_r.w - 16):
                 self.virtual.blit(self.f_xs.render(line, True, C_TEXT_MAIN), (fn_r.x + 8, ny))
                 ny += 16
+            self.virtual.set_clip(prev_c)
 
     def render_battle_modal(self, mouse_pos: Tuple[int, int]) -> None:
         dim = pygame.Surface((LOGICAL_W, LOGICAL_H), pygame.SRCALPHA)
@@ -1530,11 +1732,15 @@ class DragonBannerApp:
         log_r = pygame.Rect(box.x + 20, hy + 52, box.w - 40, 72)
         pygame.draw.rect(self.virtual, C_PANEL_INNER, log_r)
         pygame.draw.rect(self.virtual, (60, 88, 130), log_r, 1)
-        ly = log_r.y + 8
-        for txt, col in self.battle_log_lines[-3:]:
+        prev_c = self.virtual.get_clip()
+        self.virtual.set_clip(log_r.inflate(-4, -4))
+        ly = log_r.y + 6
+        for txt, col in self.battle_log_lines[-2:]:
             for line in wrap_text(txt, self.f_xs, log_r.w - 16)[:2]:
-                self.virtual.blit(self.f_xs.render(line, True, col), (log_r.x + 8, ly))
+                if ly + 14 <= log_r.bottom - 2:
+                    self.virtual.blit(self.f_xs.render(line, True, col), (log_r.x + 8, ly))
                 ly += 15
+        self.virtual.set_clip(prev_c)
 
         # Controls
         cy = box.bottom - 44
@@ -1558,7 +1764,7 @@ class DragonBannerApp:
         dim.fill((12, 24, 48, 205))
         self.virtual.blit(dim, (0, 0))
 
-        box = pygame.Rect(LOGICAL_W // 2 - 340, LOGICAL_H // 2 - 245, 680, 490)
+        box = pygame.Rect(LOGICAL_W // 2 - 360, LOGICAL_H // 2 - 275, 720, 550)
         draw_koei_box(self.virtual, box, C_PANEL_BOT)
         self.virtual.blit(self.f_h2.render("FIELD MANUAL & RULES", True, C_BORDER_LIGHT), (box.x + 20, box.y + 16))
         bc = pygame.Rect(box.right - 100, box.y + 12, 80, 26)
@@ -1570,16 +1776,19 @@ class DragonBannerApp:
             ("2. Troop Triangle", "Infantry (INF) > Cavalry, resilient in sieges. Archers (ARC) > Infantry, deadly on city walls. Cavalry (CAV) > Archers, dominant in plains/steppes, penalized in sieges."),
             ("3. Siege Layer (Anti-Snowballing)", "Fortified cities possess a Wall / Garrison Layer. Even if 0 field troops defend a fortified city, attackers must fight through the city's wall defenders before capturing it."),
             ("4. Rebels, Mongolian Tribes & Raids", "Random Rebel Uprisings flip unstable provinces to Rebels (-20% neighboring tax). In Chahar, Ming cannot sustain steppe campaigns: winning triggers a massive Mongol 2nd wave before Ming withdraws. Use Caravan Raids & Loot Village to plunder gold, and watch Logistics Attrition (>190 inland, >170 north of the Wall)."),
-            ("5. Display Controls", "Press F11 or Alt+Enter (or click FULL/WIN) anytime to switch between Windowed and Fullscreen modes."),
+            ("5. Display & Menu Controls", "Press F11 or Alt+Enter (or click FULL/WIN) anytime for Windowed/Fullscreen. Press Esc for Imperial Menu (Save, Load, Title, Quit)."),
         ]
-        y = box.y + 56
+        prev_c = self.virtual.get_clip()
+        self.virtual.set_clip(box.inflate(-16, -16))
+        y = box.y + 52
         for h, body in sections:
             self.virtual.blit(self.f_h3.render(h, True, C_GOLD), (box.x + 20, y))
-            y += 20
+            y += 19
             for line in wrap_text(body, self.f_xs, box.w - 40):
                 self.virtual.blit(self.f_xs.render(line, True, C_TEXT_MAIN), (box.x + 20, y))
-                y += 15
-            y += 10
+                y += 14
+            y += 9
+        self.virtual.set_clip(prev_c)
 
     def render_event_modal(self, mouse_pos: Tuple[int, int]) -> None:
         ev = self.current_event
@@ -1589,34 +1798,55 @@ class DragonBannerApp:
         dim.fill((12, 24, 48, 205))
         self.virtual.blit(dim, (0, 0))
 
-        box = pygame.Rect(LOGICAL_W // 2 - 280, LOGICAL_H // 2 - 205, 560, 410)
+        box = pygame.Rect(LOGICAL_W // 2 - 310, LOGICAL_H // 2 - 235, 620, 470)
         draw_koei_box(self.virtual, box, C_PANEL_BOT)
 
-        self.virtual.blit(self.f_h2.render(ev["title"][:40], True, C_BORDER_LIGHT), (box.x + 20, box.y + 16))
         tag_s = self.f_xs.render(ev.get("tag", "EVENT"), True, C_GOLD)
         self.virtual.blit(tag_s, (box.right - tag_s.get_width() - 20, box.y + 20))
+        title_max_w = box.w - 50 - tag_s.get_width()
+        title_txt = ev["title"]
+        while len(title_txt) > 8 and self.f_h2.size(title_txt)[0] > title_max_w:
+            title_txt = title_txt[:-4] + "..."
+        self.virtual.blit(self.f_h2.render(title_txt, True, C_BORDER_LIGHT), (box.x + 20, box.y + 16))
 
         st = self.engine.get_state()
         assert st is not None
         pkey = ev.get("portrait") or f"{st['playerFaction']}_{ev.get('emotion', 'happy')}"
         p_img = ASSETS.get_portrait(pkey)
         if p_img:
-            self.virtual.blit(pygame.transform.scale(p_img, (112, 112)), (box.x + 20, box.y + 52))
-        self.virtual.blit(self.event_art_surface, (box.x + 150, box.y + 50))
-
-        by = box.y + 182
-        for line in wrap_text(ev["body"], self.f_sm, box.w - 40):
-            self.virtual.blit(self.f_sm.render(line, True, C_TEXT_MAIN), (box.x + 20, by))
-            by += 17
-
-        if ev.get("effects"):
-            ef_s = self.f_xs.render(ev["effects"], True, C_GOLD)
-            self.virtual.blit(ef_s, (box.x + 20, box.bottom - 92))
+            p_box = pygame.Rect(box.x + 24, box.y + 52, 108, 120)
+            pygame.draw.rect(self.virtual, C_PANEL_INNER, p_box)
+            pygame.draw.rect(self.virtual, C_BORDER_DARK, p_box, 1)
+            blit_aspect_fit(self.virtual, p_img, p_box.inflate(-6, -6))
+        draw_event_art(self.event_art_surface, ev.get("art", "edict"), self.frame_tick)
+        self.virtual.blit(self.event_art_surface, (box.x + 150, box.y + 52))
 
         choices = ev.get("choices") or [{"label": "CONTINUE"}]
-        cw = (box.w - 40 - (len(choices) - 1) * 12) // len(choices)
+        cw_side = (box.w - 40 - (len(choices) - 1) * 12) // len(choices)
+        stack_choices = len(choices) > 1 and any(self.f_xs.size(ch["label"])[0] > cw_side - 14 for ch in choices)
+        choices_h = (len(choices) * 38 + 8) if stack_choices else 48
+
+        body_bottom = box.bottom - choices_h - 32
+        prev_c = self.virtual.get_clip()
+        self.virtual.set_clip(pygame.Rect(box.x + 16, box.y + 180, box.w - 32, body_bottom - (box.y + 180)))
+        by = box.y + 184
+        for line in wrap_text(ev["body"], self.f_sm, box.w - 44):
+            self.virtual.blit(self.f_sm.render(line, True, C_TEXT_MAIN), (box.x + 22, by))
+            by += 16
+        self.virtual.set_clip(prev_c)
+
+        if ev.get("effects"):
+            ef_txt = ev["effects"]
+            while len(ef_txt) > 10 and self.f_xs.size(ef_txt)[0] > box.w - 44:
+                ef_txt = ef_txt[:-4] + "..."
+            ef_s = self.f_xs.render(ef_txt, True, C_GOLD)
+            self.virtual.blit(ef_s, (box.x + 22, body_bottom + 6))
+
         for idx, ch in enumerate(choices):
-            cr = pygame.Rect(box.x + 20 + idx * (cw + 12), box.bottom - 56, cw, 36)
+            if stack_choices:
+                cr = pygame.Rect(box.x + 20, box.bottom - choices_h + idx * 38, box.w - 40, 32)
+            else:
+                cr = pygame.Rect(box.x + 20 + idx * (cw_side + 12), box.bottom - 52, cw_side, 34)
             draw_retro_btn(self.virtual, cr, ch["label"], self.f_xs, mouse_pos, primary=True)
             def on_choice(c=ch):
                 SFX.click()
@@ -1658,10 +1888,17 @@ class DragonBannerApp:
         tl_r = pygame.Rect(box.x + 24, box.y + 172, box.w - 48, 194)
         pygame.draw.rect(self.virtual, C_PANEL_INNER, tl_r)
         pygame.draw.rect(self.virtual, (60, 88, 130), tl_r, 1)
+        prev_c = self.virtual.get_clip()
+        self.virtual.set_clip(tl_r.inflate(-8, -6))
         ty = tl_r.y + 10
+        max_tw = tl_r.w - 20
         for line in summ["timeline"][:10]:
-            self.virtual.blit(self.f_xs.render(f"• {line}"[:78], True, C_TEXT_MAIN), (tl_r.x + 10, ty))
+            txt = f"• {line}"
+            while len(txt) > 10 and self.f_xs.size(txt)[0] > max_tw:
+                txt = txt[:-4] + "..."
+            self.virtual.blit(self.f_xs.render(txt, True, C_TEXT_MAIN), (tl_r.x + 10, ty))
             ty += 17
+        self.virtual.set_clip(prev_c)
 
         br = pygame.Rect(box.centerx - 220, box.bottom - 52, 208, 36)
         def on_restart():

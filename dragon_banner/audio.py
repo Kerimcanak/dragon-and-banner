@@ -1,11 +1,11 @@
 # Lightweight 8-bit / 16-bit SFX + Chiptune MIDI Sequencer using numpy + pygame.mixer
 import math
-import random
 from typing import Dict, List, Optional
 
 import numpy as np
 import pygame
 
+from .fx import FX_RNG
 from .music_data import MUSIC_DATA
 
 SAMPLE_RATE = 44100
@@ -17,6 +17,7 @@ def _ensure_mixer() -> bool:
     try:
         pygame.mixer.init(frequency=SAMPLE_RATE, size=-16, channels=2, buffer=1024)
         pygame.mixer.set_num_channels(16)
+        pygame.mixer.set_reserved(2)
         return True
     except pygame.error:
         return False
@@ -91,6 +92,44 @@ def _add_gong(buf: np.ndarray, base_freq: float = 110.0, duration: float = 1.2) 
         _add_tone(buf, f0, duration, wtype, peak, 0.0, freq_end=f0 * 0.985)
 
 
+def _add_noise(
+    buf: np.ndarray,
+    dur: float,
+    gain: float = 0.04,
+    delay: float = 0.0,
+    lowpass_alpha: float = 0.12,
+    attack: float = 0.015,
+) -> None:
+    start_idx = int(delay * SAMPLE_RATE)
+    n = max(1, int(dur * SAMPLE_RATE))
+    end_idx = min(len(buf), start_idx + n)
+    if end_idx <= start_idx:
+        return
+    count = end_idx - start_idx
+    rng = np.random.default_rng(1337 + int(delay * 1000))
+    noise = rng.uniform(-1.0, 1.0, count).astype(np.float32)
+    alpha = max(0.01, min(1.0, lowpass_alpha))
+    if alpha < 0.99:
+        k_len = min(128, max(8, int(4.0 / alpha)))
+        k = np.power(1.0 - alpha, np.arange(k_len, dtype=np.float32))
+        k /= k.sum()
+        noise = np.convolve(noise, k, mode="same").astype(np.float32)
+    t = np.linspace(0.0, count / SAMPLE_RATE, count, endpoint=False, dtype=np.float32)
+    atk_n = min(count, max(1, int(attack * SAMPLE_RATE)))
+    env = np.exp(-t * (4.5 / max(0.05, dur))) * gain
+    env[:atk_n] *= np.linspace(0.0, 1.0, atk_n, dtype=np.float32)
+    buf[start_idx:end_idx] += noise * env
+
+
+def _resample(buf: np.ndarray, factor: float) -> np.ndarray:
+    if abs(factor - 1.0) < 1e-4 or len(buf) < 4:
+        return buf
+    out_len = max(4, int(len(buf) / factor))
+    x_old = np.arange(len(buf), dtype=np.float32)
+    x_new = np.linspace(0.0, len(buf) - 1, out_len, dtype=np.float32)
+    return np.interp(x_new, x_old, buf).astype(np.float32)
+
+
 def _to_sound(mono: np.ndarray) -> Optional[pygame.mixer.Sound]:
     if not _ensure_mixer():
         return None
@@ -103,7 +142,7 @@ def _to_sound(mono: np.ndarray) -> Optional[pygame.mixer.Sound]:
 class SFXManager:
     def __init__(self) -> None:
         self.muted = False
-        self._cache: Dict[str, Optional[pygame.mixer.Sound]] = {}
+        self._cache: Dict[str, List[Optional[pygame.mixer.Sound]]] = {}
         self._advisor_variants: List[Optional[pygame.mixer.Sound]] = []
 
     def is_muted(self) -> bool:
@@ -119,8 +158,9 @@ class SFXManager:
         if key not in self._cache:
             buf = np.zeros(int(total_dur * SAMPLE_RATE) + 1024, dtype=np.float32)
             builder(buf)
-            self._cache[key] = _to_sound(buf)
-        snd = self._cache[key]
+            self._cache[key] = [_to_sound(_resample(buf, f)) for f in (0.97, 1.0, 1.03)]
+        variants = self._cache[key]
+        snd = FX_RNG.choice(variants) if variants else None
         if snd:
             snd.play()
 
@@ -264,13 +304,80 @@ class SFXManager:
             for base in (440.0, 494.0, 523.0, 587.0):
                 b = np.zeros(int(0.28 * SAMPLE_RATE), dtype=np.float32)
                 for i in range(4):
-                    f1 = base * (0.9 + random.random() * 0.28)
-                    f2 = f1 * (0.92 + random.random() * 0.2)
+                    f1 = base * (0.9 + FX_RNG.random() * 0.28)
+                    f2 = f1 * (0.92 + FX_RNG.random() * 0.2)
                     _add_tone(b, f1, 0.048, "triangle" if i % 2 == 0 else "sine", 0.065, i * 0.055, freq_end=f2)
                 self._advisor_variants.append(_to_sound(b))
-        snd = random.choice(self._advisor_variants)
+        snd = FX_RNG.choice(self._advisor_variants)
         if snd:
             snd.play()
+
+    def hover(self) -> None:
+        self._play_buf("hover", 0.06, lambda b: _add_pluck(b, 1568.0, 0.035, 0.018, 0.0))
+
+    def coin(self) -> None:
+        def build(b):
+            for i, f in enumerate((1318.5, 1568.0, 2093.0)):
+                _add_pluck(b, f, 0.14, 0.04, i * 0.045)
+        self._play_buf("coin", 0.28, build)
+
+    def bird_chirp(self) -> None:
+        def build(b):
+            _add_tone(b, 2400.0, 0.06, "sine", 0.025, 0.0, freq_end=3200.0)
+            _add_tone(b, 2550.0, 0.055, "sine", 0.022, 0.09, freq_end=3350.0)
+            _add_tone(b, 2450.0, 0.065, "sine", 0.024, 0.18, freq_end=3150.0)
+        self._play_buf("bird_chirp", 0.3, build)
+
+    def crow_caw(self) -> None:
+        def build(b):
+            _add_tone(b, 520.0, 0.14, "sawtooth", 0.035, 0.0, freq_end=430.0)
+            _add_tone(b, 505.0, 0.14, "sawtooth", 0.032, 0.21, freq_end=415.0)
+        self._play_buf("crow_caw", 0.42, build)
+
+    def horse_neigh(self) -> None:
+        def build(b):
+            n = int(0.5 * SAMPLE_RATE)
+            t = np.linspace(0.0, 0.5, n, endpoint=False, dtype=np.float32)
+            # Sweep 700 -> 1100 -> 600 Hz with vibrato
+            mid = n // 3
+            f1 = np.linspace(700.0, 1100.0, mid, dtype=np.float32)
+            f2 = np.linspace(1100.0, 600.0, n - mid, dtype=np.float32)
+            freqs = np.concatenate([f1, f2]) + 45.0 * np.sin(2.0 * math.pi * 24.0 * t)
+            phase = 2.0 * math.pi * np.cumsum(freqs) / SAMPLE_RATE
+            env = 0.04 * np.exp(-t * 3.8)
+            atk = min(n, int(0.03 * SAMPLE_RATE))
+            env[:atk] *= np.linspace(0.0, 1.0, atk, dtype=np.float32)
+            b[:n] += _wave("triangle", phase) * env
+        self._play_buf("horse_neigh", 0.55, build)
+
+    def distant_drum(self) -> None:
+        def build(b):
+            for i in range(3):
+                _add_tone(b, 70.0, 0.22, "sine", 0.05, i * 0.35, freq_end=45.0)
+        self._play_buf("distant_drum", 1.0, build)
+
+    def temple_bell(self) -> None:
+        def build(b):
+            _add_gong(b, 330.0, 1.6)
+            b *= 0.5
+        self._play_buf("temple_bell", 1.65, build)
+
+    def wind_gust(self) -> None:
+        self._play_buf("wind_gust", 1.45, lambda b: _add_noise(b, 1.4, 0.03, 0.0, lowpass_alpha=0.04, attack=0.35))
+
+    def war_cry(self) -> None:
+        def build(b):
+            for idx, (f0, dly) in enumerate(((190.0, 0.0), (225.0, 0.03), (255.0, 0.06), (205.0, 0.09))):
+                _add_tone(b, f0, 0.35, "sawtooth", 0.015, dly, freq_end=f0 * 0.85)
+            _add_noise(b, 0.42, 0.025, 0.02, lowpass_alpha=0.18, attack=0.05)
+        self._play_buf("war_cry", 0.5, build)
+
+    def capture_sting(self) -> None:
+        def build(b):
+            _add_tone(b, 72.0, 0.25, "sine", 0.07, 0.0, freq_end=45.0)
+            for i, f in enumerate((587.3, 784.0, 1174.7)):
+                _add_pluck(b, f, 0.28, 0.065, 0.06 + i * 0.07)
+        self._play_buf("capture_sting", 0.65, build)
 
 
 def _midi_to_freq(m: int) -> float:
@@ -283,7 +390,7 @@ def _generate_raid_track() -> Dict:
         [62, 64, 65, 69, 70, 74, 76, 77],
         [62, 65, 67, 69, 72, 74, 77, 79],
     ]
-    sc = random.choice(scales)
+    sc = FX_RNG.choice(scales)
     step_ms = 115
     notes = []
     prev_idx = 2
@@ -292,8 +399,8 @@ def _generate_raid_track() -> Dict:
         if i % 2 == 0:
             bass_pitch = 50 if (i % 16 < 8) else (45 if (i % 16 < 12) else 47)
             notes.append([t, int(step_ms * 1.6), bass_pitch, 0])
-        if random.random() < 0.82:
-            delta = random.randint(-2, 2)
+        if FX_RNG.random() < 0.82:
+            delta = FX_RNG.randint(-2, 2)
             prev_idx = max(0, min(len(sc) - 1, prev_idx + delta))
             notes.append([t, int(step_ms * 0.9), sc[prev_idx], 0])
         if i % 4 == 0:
@@ -405,7 +512,7 @@ class BGMManager:
         if self.playlist == tracks and self._channel and self._channel.get_busy():
             return
         self.playlist = list(tracks)
-        self.playlist_idx = random.randrange(len(self.playlist)) if shuffle_start else 0
+        self.playlist_idx = FX_RNG.randrange(len(self.playlist)) if shuffle_start else 0
         self._start_track(self.playlist[self.playlist_idx], loops=0)
 
     def next_track(self) -> Optional[str]:
@@ -442,5 +549,94 @@ class BGMManager:
         return self.music_muted
 
 
+class AmbienceManager:
+    def __init__(self) -> None:
+        self.scene = "menu"
+        self.weather = "clear"
+        self._timer_ms = 8000.0
+        self._loop_cache: Dict[str, Optional[pygame.mixer.Sound]] = {}
+        self._channel: Optional[pygame.mixer.Channel] = None
+        self._active_loop_key: Optional[str] = None
+
+    def _build_weather_loop(self, kind: str) -> Optional[pygame.mixer.Sound]:
+        if not _ensure_mixer():
+            return None
+        dur = 3.0
+        n = int(dur * SAMPLE_RATE)
+        rng = np.random.default_rng(7001 if kind == "rain" else 7002)
+        noise = rng.uniform(-1.0, 1.0, n).astype(np.float32)
+        alpha = 0.09 if kind == "rain" else 0.03
+        k_len = min(128, max(12, int(4.0 / alpha)))
+        k = np.power(1.0 - alpha, np.arange(k_len, dtype=np.float32))
+        k /= k.sum()
+        filtered = np.convolve(noise, k, mode="same").astype(np.float32)
+        t = np.linspace(0.0, dur, n, endpoint=False, dtype=np.float32)
+        if kind == "rain":
+            buf = filtered * 0.025
+        else:
+            mod = 0.65 + 0.35 * np.sin(2.0 * math.pi * (t / dur) * 2.0)
+            buf = filtered * (0.02 * mod)
+        # Seamless crossfade at edges (30ms)
+        fade = int(0.03 * SAMPLE_RATE)
+        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        buf[:fade] = buf[:fade] * ramp + buf[-fade:] * (1.0 - ramp)
+        return _to_sound(buf)
+
+    def _sync_loop(self, sfx_muted: bool) -> None:
+        if not _ensure_mixer():
+            return
+        if self._channel is None:
+            self._channel = pygame.mixer.Channel(1)
+        want_key = None
+        if not sfx_muted and self.scene != "menu":
+            if self.weather == "rain":
+                want_key = "rain"
+            elif self.weather in ("wind", "snow"):
+                want_key = "wind"
+
+        if want_key is None:
+            if self._active_loop_key is not None:
+                self._channel.stop()
+                self._active_loop_key = None
+            return
+
+        if want_key != self._active_loop_key or not self._channel.get_busy():
+            if want_key not in self._loop_cache:
+                self._loop_cache[want_key] = self._build_weather_loop(want_key)
+            snd = self._loop_cache.get(want_key)
+            if snd:
+                self._channel.set_volume(0.6)
+                self._channel.play(snd, loops=-1)
+                self._active_loop_key = want_key
+
+    def set_scene(self, scene: str, weather: str = "clear") -> None:
+        if scene == self.scene and weather == self.weather:
+            return
+        self.scene = scene
+        self.weather = weather
+        self._timer_ms = FX_RNG.uniform(2500.0, 5000.0) if scene in ("battle", "raid") else FX_RNG.uniform(7000.0, 14000.0)
+        self._sync_loop(SFX.is_muted())
+
+    def update(self, dt_ms: float, sfx_muted: bool) -> None:
+        self._sync_loop(sfx_muted)
+        if sfx_muted or self.scene == "menu":
+            return
+        self._timer_ms -= dt_ms
+        if self._timer_ms > 0:
+            return
+        if self.scene in ("battle", "raid"):
+            FX_RNG.choice((SFX.war_cry, SFX.distant_drum, SFX.horse_neigh))()
+            self._timer_ms = FX_RNG.uniform(2500.0, 5000.0)
+        elif self.scene == "map":
+            pool = [SFX.temple_bell, SFX.distant_drum, SFX.horse_neigh]
+            if self.weather in ("petals", "clear", "rain"):
+                pool.append(SFX.bird_chirp)
+            if self.weather in ("leaves", "wind", "snow", "fog"):
+                pool.extend((SFX.crow_caw, SFX.wind_gust))
+            FX_RNG.choice(pool)()
+            self._timer_ms = FX_RNG.uniform(7000.0, 16000.0)
+
+
 SFX = SFXManager()
 BGM = BGMManager()
+AMBIENCE = AmbienceManager()
