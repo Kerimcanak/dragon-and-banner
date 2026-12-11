@@ -303,6 +303,16 @@ class DragonBannerApp:
         self.advisor_text = text
         self.last_advisor_change = pygame.time.get_ticks()
 
+    def _is_wild_manchu(self, prov_or_type: Any) -> bool:
+        return prov_or_type == "wild_manchu" or (
+            isinstance(prov_or_type, dict)
+            and (
+                prov_or_type.get("id") == "mukden"
+                or prov_or_type.get("rebelType") == "wild_manchu"
+                or prov_or_type.get("targetId") == "mukden"
+            )
+        )
+
     def get_faction_label(self, faction: str, prov_or_type: Any = None) -> str:
         if faction != "rebel":
             return faction.upper()
@@ -314,7 +324,11 @@ class DragonBannerApp:
                 or prov_or_type.get("targetId") == "chahar"
             )
         )
-        return "MONGOLIAN TRIBES" if is_mongol else "REBELS"
+        if is_mongol:
+            return "MONGOLIAN TRIBES"
+        if self._is_wild_manchu(prov_or_type):
+            return "WILD MANCHU TRIBES"
+        return "REBELS"
 
     def get_flag_key(self, owner: str, prov_or_type: Any = None) -> str:
         if owner == "qing":
@@ -329,7 +343,11 @@ class DragonBannerApp:
                 or prov_or_type.get("targetId") == "chahar"
             )
         )
-        return "mongol" if is_mongol else "rebel"
+        if is_mongol:
+            return "mongol"
+        if self._is_wild_manchu(prov_or_type):
+            return "manchu_rebel"
+        return "rebel"
 
     def get_situational_advice(self, st: Dict[str, Any]) -> Tuple[str, str]:
         fac = st["playerFaction"]
@@ -358,6 +376,13 @@ class DragonBannerApp:
             pool.append(("shocked", f"The walls of {damaged['name']} are battered ({damaged['wall']}/{damaged['maxWall']})! Repair them to hold off sieges."))
         if self.engine.get_faction_provinces("rebel"):
             pool.append(("confused", "Grey rebel tiles cut neighboring tax income by 20% and slow battles. Clear them when ready!"))
+        if st.get("qingRelocated"):
+            pool.append((
+                "determined" if fac == "qing" else "excited",
+                "Mukden has fallen, yet Beijing stands! Rally the Eight Banners here!"
+                if fac == "qing"
+                else "Mukden has fallen, yet Qing holds Beijing! Strike the capital!",
+            ))
         if st["mingRelocated"]:
             pool.append((
                 "excited" if fac == "qing" else "determined",
@@ -1459,6 +1484,7 @@ class DragonBannerApp:
         # Province Header
         is_cap = p["id"] == st["capitals"]["ming"] or p["id"] == st["capitals"]["qing"]
         is_mongol = p["owner"] == "rebel" and (p["id"] == "chahar" or p.get("rebelType") == "mongol")
+        is_wild_manchu = p["owner"] == "rebel" and (p["id"] == "mukden" or p.get("rebelType") == "wild_manchu")
         pname = p["name"].upper()
         name_x = cmd_r.x + 12
         if is_cap:
@@ -1466,7 +1492,10 @@ class DragonBannerApp:
             name_x += 18
         self.virtual.blit(self.f_h2.render(pname, True, C_BORDER_LIGHT), (name_x, cmd_r.y + 98))
 
-        owner_lbl = "MONGOLIAN TRIBES" if is_mongol else ("REBELS" if p["owner"] == "rebel" else p["owner"].upper())
+        owner_lbl = (
+            "MONGOLIAN TRIBES" if is_mongol
+            else ("WILD MANCHU" if is_wild_manchu else ("REBELS" if p["owner"] == "rebel" else p["owner"].upper()))
+        )
         fimg = ASSETS.get_flag(self.get_flag_key(p["owner"], p))
         if fimg:
             self.virtual.blit(pygame.transform.scale(fimg, (21, 14)), (cmd_r.right - 135, cmd_r.y + 101))
@@ -1479,7 +1508,8 @@ class DragonBannerApp:
         sub = (
             f"{p['owner'].upper()} Imperial Capital" if is_cap
             else ("Mongolian Tribes (Steppe Banners)" if is_mongol
-                  else ("Bordering Rebels (-20% Inc, Slowed)" if self.engine.has_rebel_neighbor(p) else "Strategic Province"))
+                  else ("Wild Manchu Tribes (Jurchen Raiders)" if is_wild_manchu
+                        else ("Bordering Rebels (-20% Inc, Slowed)" if self.engine.has_rebel_neighbor(p) else "Strategic Province")))
         )
         self.virtual.blit(self.f_xs.render(sub, True, C_TEXT_MUTED), (cmd_r.x + 12, cmd_r.y + 122))
 
@@ -1609,7 +1639,7 @@ class DragonBannerApp:
                 else:
                     kind = (
                         "REINFORCE" if nb["owner"] == st["playerFaction"]
-                        else ("ATTACK TRIBES" if (nb["owner"] == "rebel" and (nb["id"] == "chahar" or nb.get("rebelType") == "mongol"))
+                        else ("ATTACK TRIBES" if (nb["owner"] == "rebel" and (nb["id"] in ("chahar", "mukden") or nb.get("rebelType") in ("mongol", "wild_manchu")))
                               else ("CLEAR REBELS" if nb["owner"] == "rebel" else "ATTACK"))
                     )
                     w_info = f" | W:{nb['wall']}" if nb["wall"] > 0 else ""
@@ -1635,7 +1665,9 @@ class DragonBannerApp:
             msg = (
                 ("Mongolian Tribes territory. Steppe horsemen guard the grasslands and disrupt neighboring trade."
                  if is_mongol
-                 else "Greyed-out Rebel/Bandit territory. Slows neighboring economies and inflicts guerrilla attrition in battle.")
+                 else ("Wild Manchu Tribes (Yeren Jurchen) hold the northern forests and raid neighboring supply routes."
+                       if is_wild_manchu
+                       else "Greyed-out Rebel/Bandit territory. Slows neighboring economies, spreads unrest, and inflicts guerrilla attrition."))
                 if p["owner"] == "rebel"
                 else f"Controlled by {p['owner'].upper()}. Select an adjacent friendly province and click MARCH / ATTACK to invade."
             )

@@ -409,11 +409,15 @@ class MapRenderer:
                 pygame.draw.rect(surface, (244, 233, 204), (p["x"] + size - 5, p["y"] - size - 4, 5, 4))
 
             # Waving Pixelated Faction Flag
-            flag_key = (
-                ("mongol" if (p["id"] == "chahar" or p.get("rebelType") == "mongol") else "rebel")
-                if p["owner"] == "rebel"
-                else p["owner"]
-            )
+            if p["owner"] == "rebel":
+                if p["id"] == "chahar" or p.get("rebelType") == "mongol":
+                    flag_key = "mongol"
+                elif p["id"] == "mukden" or p.get("rebelType") == "wild_manchu":
+                    flag_key = "manchu_rebel"
+                else:
+                    flag_key = "rebel"
+            else:
+                flag_key = p["owner"]
             f_img = ASSETS.get_flag(flag_key)
             if f_img:
                 fx = p["x"] + size + 4

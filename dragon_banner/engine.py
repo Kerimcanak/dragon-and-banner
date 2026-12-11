@@ -62,6 +62,7 @@ class GameEngine:
             "gold": {"qing": 180, "ming": 220},
             "capitals": {"qing": "mukden", "ming": "beijing"},
             "mingRelocated": False,
+            "qingRelocated": False,
             "bannersRallied": False,
             "selectedId": "mukden" if player_faction == "qing" else "beijing",
             "marchMode": False,
@@ -101,6 +102,20 @@ class GameEngine:
         })
         if len(self.state["logs"]) > 60:
             self.state["logs"].pop()
+
+    def _rebel_type_for(self, prov_id: str, fallback: Optional[str] = None) -> str:
+        if prov_id == "chahar":
+            return "mongol"
+        if prov_id == "mukden":
+            return "wild_manchu"
+        return fallback or "rebel"
+
+    def _rebel_label(self, prov_id: Optional[str] = None, rebel_type: Optional[str] = None) -> str:
+        if prov_id == "chahar" or rebel_type == "mongol":
+            return "MONGOLIAN TRIBES"
+        if prov_id == "mukden" or rebel_type == "wild_manchu":
+            return "WILD MANCHU TRIBES"
+        return "REBELS"
 
     def get_faction_provinces(self, faction: str) -> List[Dict[str, Any]]:
         assert self.state is not None
@@ -207,7 +222,7 @@ class GameEngine:
                     "arc": min(15, max(6, math.floor(to["troops"]["arc"] * 0.35))),
                     "cav": 0,
                 },
-                "rebelType": to["rebelType"] or ("mongol" if to["id"] == "chahar" else "rebel"),
+                "rebelType": to["rebelType"] or self._rebel_type_for(to["id"]),
                 "isBanditEvent": False,
             },
         }
@@ -223,9 +238,8 @@ class GameEngine:
             frm["troops"]["arc"] += report["raidersEnd"]["arc"]
             frm["troops"]["cav"] += report["raidersEnd"]["cav"]
 
-        is_mongol = report["targetId"] == "chahar" or report.get("rebelType") == "mongol"
         atk_name = (
-            ("MONGOLIAN TRIBES" if is_mongol else "REBELS")
+            self._rebel_label(report["targetId"], report.get("rebelType"))
             if report["atkFaction"] == "rebel"
             else report["atkFaction"].upper()
         )
@@ -359,7 +373,7 @@ class GameEngine:
                     "defArmy": clone_troops(to["troops"]),
                     "wall": to["wall"],
                     "maxWall": to["maxWall"],
-                    "rebelType": to["rebelType"] or ("mongol" if to["id"] == "chahar" else "rebel"),
+                    "rebelType": to["rebelType"] or self._rebel_type_for(to["id"]),
                     "rebelSlowdown": to["owner"] == "rebel" or self.has_rebel_neighbor(to),
                 },
             }
@@ -461,9 +475,8 @@ class GameEngine:
             self.apply_casualties(defn, def_loss)
             self.apply_casualties(atk, atk_loss)
 
-            is_mongol_def = target_prov["id"] == "chahar" or target_prov.get("rebelType") == "mongol"
-            atk_lbl = ("MONGOLIAN TRIBES" if is_mongol_def else "REBELS") if atk_faction == "rebel" else atk_faction.upper()
-            def_lbl = ("MONGOLIAN TRIBES" if is_mongol_def else "REBELS") if def_faction == "rebel" else def_faction.upper()
+            atk_lbl = self._rebel_label(target_prov["id"], target_prov.get("rebelType")) if atk_faction == "rebel" else atk_faction.upper()
+            def_lbl = self._rebel_label(target_prov["id"], target_prov.get("rebelType")) if def_faction == "rebel" else def_faction.upper()
             steps.append({
                 "round": rnd,
                 "phase": "FIELD SKIRMISH",
@@ -618,17 +631,17 @@ class GameEngine:
         if report["attackerWon"]:
             prev_rebel_type = p.get("rebelType")
             p["owner"] = report["atkFaction"]
-            p["rebelType"] = None
+            p["rebelType"] = self._rebel_type_for(p["id"], report.get("rebelType")) if report["atkFaction"] == "rebel" else None
             p["troops"] = clone_troops(report["atkEnd"])
             p["wall"] = max(20, math.floor(p["maxWall"] * 0.35)) if p["maxWall"] > 0 else 0
             p["unrest"] = min(55, p["unrest"] + 15)
             st["lastFlash"] = {"provId": p["id"], "type": "capture", "timer": 18}
 
-            is_mongol_prev = prev_owner == "rebel" and (p["id"] == "chahar" or prev_rebel_type == "mongol")
-            prev_name = "MONGOLIAN TRIBES" if is_mongol_prev else prev_owner.upper()
+            prev_name = self._rebel_label(p["id"], prev_rebel_type) if prev_owner == "rebel" else prev_owner.upper()
+            atk_name = self._rebel_label(p["id"], p.get("rebelType")) if report["atkFaction"] == "rebel" else report["atkFaction"].upper()
             self.add_log(
-                f"{report['atkFaction'].upper()} captured {p['name']} from {prev_name}! ({total_troops(p['troops'])} troops remain)",
-                "battle",
+                f"{atk_name} captured {p['name']} from {prev_name}! ({total_troops(p['troops'])} troops remain)",
+                "rebel" if report["atkFaction"] == "rebel" else "battle",
             )
             self.check_capital_consequences(p["id"], prev_owner, report["atkFaction"])
         else:
@@ -688,12 +701,52 @@ class GameEngine:
                 return
 
         if old_owner == "qing" and captured_id == st["capitals"]["qing"]:
-            st["gameOver"] = {
-                "winner": "qing_collapse" if new_owner == "rebel" else new_owner,
-                "reason": "Mukden, the Qing Imperial Capital, has been captured!",
-            }
-            self.add_log(f"VICTORY FOR {new_owner.upper()}! Mukden has fallen!", "capital")
-            return
+            if st["capitals"]["qing"] == "mukden" and st["provinces"]["beijing"]["owner"] == "qing":
+                st["capitals"]["qing"] = "beijing"
+                st["qingRelocated"] = True
+                bj = st["provinces"]["beijing"]
+                bj["troops"]["cav"] += 45
+                bj["troops"]["inf"] += 30
+                bj["troops"]["arc"] += 20
+                bj["wall"] = bj["maxWall"]
+                is_wild_manchu = new_owner == "rebel"
+                self.add_log(
+                    "MUKDEN HAS FALLEN! The Qing Court relocates its Imperial Capital to BEIJING!",
+                    "capital",
+                )
+                st["timeline"].append(
+                    f"{SEASONS[st['seasonIdx']]} {st['year']}: Mukden fell! Qing court relocated to Beijing."
+                )
+                is_qing_player = st["playerFaction"] == "qing"
+                st["pendingEvents"].append({
+                    "title": "THE COURT MOVES TO BEIJING!" if is_qing_player else "MUKDEN FALLS! QING RELOCATES",
+                    "tag": "IMPERIAL CRISIS" if is_qing_player else "NORTHERN TURNING POINT",
+                    "tagType": "bad" if is_qing_player else "good",
+                    "art": "capital",
+                    "emotion": "shocked" if is_qing_player else "excited",
+                    "body": (
+                        "Wild Manchu tribes have seized Mukden! Yet the Eight Banners hold Beijing, and the Qing court proclaims Beijing its new Imperial Capital."
+                        if (is_qing_player and is_wild_manchu)
+                        else (
+                            "Mukden has fallen! Yet the Eight Banners hold Beijing, and the Qing court proclaims Beijing its new Imperial Capital."
+                            if is_qing_player
+                            else (
+                                "Wild Manchu tribes have seized Mukden! Yet Qing banners still hold Beijing and relocate their Imperial Capital south of the Wall."
+                                if is_wild_manchu
+                                else "We have taken Mukden! Yet Qing banners still hold Beijing and proclaim it their new Imperial Capital."
+                            )
+                        )
+                    ),
+                    "effects": "Qing Capital -> Beijing (+45 CAV, +30 INF, +20 ARC & full walls)",
+                    "choices": [{"label": "DEFEND BEIJING!" if is_qing_player else "RETAKE BEIJING!"}],
+                })
+            else:
+                st["gameOver"] = {
+                    "winner": "qing_collapse" if new_owner == "rebel" else new_owner,
+                    "reason": f"{st['provinces'][captured_id]['name']}, the final Qing Capital, has fallen!",
+                }
+                self.add_log(f"VICTORY FOR {new_owner.upper()}! The Qing Dynasty has fallen.", "capital")
+                return
 
         if len(self.get_faction_provinces("ming")) == 0:
             st["gameOver"] = {"winner": "qing", "reason": "All Ming provinces have been conquered!"}
@@ -736,7 +789,7 @@ class GameEngine:
                     p["wall"] = min(p["maxWall"], p["wall"] + 5)
                 if self.has_rebel_neighbor(p):
                     p["unrest"] = min(85, p["unrest"] + 5)
-                if total_troops(p["troops"]) < 20 and p["id"] != "mukden":
+                if total_troops(p["troops"]) < 20:
                     p["unrest"] = min(85, p["unrest"] + 10)
 
         st["ordersLeft"] = 3
@@ -1006,8 +1059,6 @@ class GameEngine:
         candidates = [
             p for p in st["provinces"].values()
             if p["owner"] != "rebel"
-            and p["id"] != st["capitals"]["ming"]
-            and p["id"] != st["capitals"]["qing"]
             and not (p["id"] == "chahar" and st["year"] < 1638)
         ]
 
@@ -1015,6 +1066,65 @@ class GameEngine:
         for rp in rebel_provs:
             if rp.get("chaharCooldown", 0) > 0:
                 rp["chaharCooldown"] -= 1
+            # Rebels spread unrest to adjacent Ming/Qing provinces and muster light garrisons
+            for nid in rp["neighbors"]:
+                nb = st["provinces"][nid]
+                if nb["owner"] != "rebel":
+                    nb["unrest"] = min(85, nb["unrest"] + 3)
+            if total_troops(rp["troops"]) < 90:
+                rtype = rp.get("rebelType") or self._rebel_type_for(rp["id"])
+                if rtype in ("mongol", "wild_manchu"):
+                    rp["troops"]["cav"] += 5
+                    rp["troops"]["arc"] += 4
+                else:
+                    rp["troops"]["inf"] += 5
+                    rp["troops"]["arc"] += 4
+
+        rebel_count = len(rebel_provs)
+
+        # Active rebel marches: rebels can raid/attack weak adjacent provinces (including capitals!)
+        rebel_moves_left = 2 if rebel_count >= 3 else (1 if rebel_count >= 1 else 0)
+        rebel_attacked = set()
+        for rp in sorted(rebel_provs, key=lambda x: total_troops(x["troops"]), reverse=True):
+            if rebel_moves_left <= 0 or st["gameOver"]:
+                break
+            if rp["id"] == "chahar" and rp.get("chaharCooldown", 0) > 0:
+                continue
+            rtot = total_troops(rp["troops"])
+            if rtot < 45:
+                continue
+            best_target = None
+            best_adv = -999
+            for nid in rp["neighbors"]:
+                if nid in rebel_attacked:
+                    continue
+                nb = st["provinces"][nid]
+                if nb["owner"] == "rebel":
+                    continue
+                send_tot = rtot - 25
+                def_pow = total_troops(nb["troops"]) + math.ceil(nb["wall"] * 0.35)
+                adv = send_tot - def_pow
+                if adv > 6 and adv > best_adv:
+                    best_adv = adv
+                    best_target = nb
+            if best_target:
+                send_frac = (rtot - 25) / max(1, rtot)
+                send = {
+                    "inf": math.floor(rp["troops"]["inf"] * send_frac),
+                    "arc": math.floor(rp["troops"]["arc"] * send_frac),
+                    "cav": math.floor(rp["troops"]["cav"] * send_frac),
+                }
+                if total_troops(send) > 0:
+                    res = self.march_or_attack(rp["id"], best_target["id"], send, "rebel", True)
+                    if res.get("pendingBattle"):
+                        event_battles.append(res["pendingBattle"])
+                    rebel_attacked.add(best_target["id"])
+                    rebel_moves_left -= 1
+
+        if st["gameOver"]:
+            return event_battles
+
+        rebel_provs = self.get_faction_provinces("rebel")
         rebel_count = len(rebel_provs)
 
         if rebel_count > 0 and random.random() < 0.22:
@@ -1025,10 +1135,11 @@ class GameEngine:
             if eligible:
                 defector = random.choice(eligible)
                 is_mongol_defector = defector["id"] == "chahar" or defector.get("rebelType") == "mongol"
+                is_manchu_defector = defector["id"] == "mukden" or defector.get("rebelType") == "wild_manchu"
                 if not is_mongol_defector or random.random() < 0.25:
                     new_owner = (
                         "qing"
-                        if is_mongol_defector
+                        if (is_mongol_defector or (is_manchu_defector and random.random() < 0.75))
                         else ("qing" if random.random() < (0.62 if st["year"] >= 1642 else 0.45) else "ming")
                     )
                     defector["owner"] = new_owner
@@ -1037,24 +1148,32 @@ class GameEngine:
                     defector["unrest"] = 20
                     defector["troops"] = (
                         {"inf": 15, "arc": 20, "cav": 35}
-                        if is_mongol_defector
+                        if (is_mongol_defector or is_manchu_defector)
                         else {"inf": 25, "arc": 20, "cav": 10}
                     )
                     st["lastFlash"] = {"provId": defector["id"], "type": "capture", "timer": 22}
                     msg = (
                         f"MONGOL ALLIANCE! Chahar banners submit to {new_owner.upper()}!"
                         if is_mongol_defector
-                        else f"REBELS SWITCH SIDES! Rebel forces in {defector['name']} defect to {new_owner.upper()}!"
+                        else (
+                            f"TRIBAL SUBMISSION! Wild Manchu tribes at {defector['name']} pledge fealty to {new_owner.upper()}!"
+                            if is_manchu_defector
+                            else f"REBELS SWITCH SIDES! Rebel forces in {defector['name']} defect to {new_owner.upper()}!"
+                        )
                     )
                     self.add_log(msg, "good" if new_owner == st["playerFaction"] else "battle")
                     st["timeline"].append(
-                        f"{SEASONS[st['seasonIdx']]} {st['year']}: {defector['name']} {'banners' if is_mongol_defector else 'rebels'} switched sides to {new_owner.upper()}."
+                        f"{SEASONS[st['seasonIdx']]} {st['year']}: {defector['name']} {'banners' if is_mongol_defector else ('tribes' if is_manchu_defector else 'rebels')} switched sides to {new_owner.upper()}."
                     )
                     st["pendingEvents"].append({
                         "title": (
                             "CHAHAR BANNERS SUBMIT TO QING!"
                             if is_mongol_defector
-                            else f"REBELS IN {defector['name'].upper()} SWITCH SIDES!"
+                            else (
+                                f"WILD MANCHU TRIBES SUBMIT AT {defector['name'].upper()}!"
+                                if is_manchu_defector
+                                else f"REBELS IN {defector['name'].upper()} SWITCH SIDES!"
+                            )
                         ),
                         "tag": "DEFECTION",
                         "tagType": "good" if new_owner == st["playerFaction"] else "bad",
@@ -1063,29 +1182,37 @@ class GameEngine:
                         "body": (
                             f"Recognizing Qing's steppe mandate, Chahar's Mongol leaders pledge loyalty to {new_owner.upper()}."
                             if is_mongol_defector
-                            else f"Tired of endless chaos, the rebel garrison in {defector['name']} accepts terms and defects to {new_owner.upper()}!"
+                            else (
+                                f"Wild Manchu chieftains at {defector['name']} lay down their arms and join {new_owner.upper()}."
+                                if is_manchu_defector
+                                else f"Tired of endless chaos, the rebel garrison in {defector['name']} accepts terms and defects to {new_owner.upper()}!"
+                            )
                         ),
                         "effects": f"{defector['name']} flips to {new_owner.upper()}",
                         "choices": [{"label": "WELCOME THEM" if new_owner == st["playerFaction"] else "TROUBLING NEWS"}],
                     })
 
-        uprising_chance = 0.42 if rebel_count == 0 else (0.28 if rebel_count < 3 else 0.14)
+        uprising_chance = 0.45 if rebel_count == 0 else (0.30 if rebel_count < 3 else 0.16)
         if candidates and random.random() < uprising_chance:
             candidates.sort(key=lambda a: a["unrest"] - total_troops(a["troops"]) * 0.25, reverse=True)
             pool = candidates[: min(4, len(candidates))]
             chosen = random.choice(pool)
+            is_cap_target = chosen["id"] in (st["capitals"]["ming"], st["capitals"]["qing"])
+            cap_vulnerable = chosen["unrest"] >= 55 or (chosen["unrest"] >= 40 and total_troops(chosen["troops"]) < 25)
+            can_flip = cap_vulnerable if is_cap_target else (chosen["unrest"] >= 20 or random.random() < 0.35)
 
-            if chosen["unrest"] >= 20 or random.random() < 0.35:
+            if can_flip:
                 old_owner = chosen["owner"]
                 is_mongol = chosen["id"] == "chahar"
+                is_wild_manchu = chosen["id"] == "mukden"
                 chosen["owner"] = "rebel"
-                chosen["rebelType"] = "mongol" if is_mongol else "rebel"
+                chosen["rebelType"] = self._rebel_type_for(chosen["id"])
                 if is_mongol:
                     chosen["chaharCooldown"] = 6
                     chosen["chaharStubborn"] = random.random() < 0.45
                 chosen["troops"] = (
                     {"inf": 15, "arc": 20 + random.randint(0, 14), "cav": 35 + random.randint(0, 19)}
-                    if is_mongol
+                    if (is_mongol or is_wild_manchu)
                     else {"inf": 35 + random.randint(0, 19), "arc": 25 + random.randint(0, 14), "cav": 10}
                 )
                 chosen["unrest"] = 50
@@ -1094,13 +1221,25 @@ class GameEngine:
                     (
                         f"CHAHAR TRIBES BREAK AWAY! Steppe horsemen raise the Blue Banner against {old_owner.upper()}!"
                         if is_mongol
-                        else f"REBEL UPRISING! Peasant & bandit forces seize {chosen['name']} from {old_owner.upper()}! Both empires are slowed in the region."
+                        else (
+                            f"WILD MANCHU UPRISING! Jurchen tribesmen seize {chosen['name']} from {old_owner.upper()}!"
+                            if is_wild_manchu
+                            else f"REBEL UPRISING! Peasant & bandit forces seize {chosen['name']} from {old_owner.upper()}! Both empires are slowed in the region."
+                        )
                     ),
                     "rebel",
                 )
                 st["pendingEvents"].append({
-                    "title": "CHAHAR TRIBES BREAK AWAY!" if is_mongol else f"REBEL UPRISING IN {chosen['name'].upper()}!",
-                    "tag": "MONGOLIAN TRIBES" if is_mongol else "REBELLION",
+                    "title": (
+                        "CHAHAR TRIBES BREAK AWAY!"
+                        if is_mongol
+                        else (
+                            f"WILD MANCHU TRIBES SEIZE {chosen['name'].upper()}!"
+                            if is_wild_manchu
+                            else f"REBEL UPRISING IN {chosen['name'].upper()}!"
+                        )
+                    ),
+                    "tag": "MONGOLIAN TRIBES" if is_mongol else ("WILD MANCHU TRIBES" if is_wild_manchu else "REBELLION"),
                     "tagType": "rebel",
                     "art": "mongol" if is_mongol else "rebel",
                     "portrait": "rebel_mongol" if is_mongol else "rebel_chinese",
@@ -1108,16 +1247,23 @@ class GameEngine:
                     "body": (
                         f"Steppe horsemen in Chahar have raised the Blue Banner against {old_owner.upper()}, disrupting northern routes."
                         if is_mongol
-                        else f"Starving peasants and outlaw bands have seized {chosen['name']} from {old_owner.upper()}! Neighboring trade slows by 20%."
+                        else (
+                            f"Wild Manchu tribesmen from the northern forests have seized {chosen['name']} from {old_owner.upper()}!"
+                            if is_wild_manchu
+                            else f"Starving peasants and outlaw bands have seized {chosen['name']} from {old_owner.upper()}! Neighboring trade slows by 20%."
+                        )
                     ),
-                    "effects": f"{chosen['name']} flipped to {'MONGOLIAN TRIBES' if is_mongol else 'REBELS'}",
+                    "effects": f"{chosen['name']} flipped to {self._rebel_label(chosen['id'], chosen['rebelType'])}",
                     "choices": [{"label": "ACKNOWLEDGE"}],
                 })
+                if is_cap_target:
+                    self.check_capital_consequences(chosen["id"], old_owner, "rebel")
 
         raid_targets = [p for p in st["provinces"].values() if p["owner"] != "rebel"]
-        if raid_targets and random.random() < 0.65:
+        if raid_targets and random.random() < 0.72:
             target = random.choice(raid_targets)
             owner = target["owner"]
+            rtype_raid = self._rebel_type_for(target["id"])
             if owner == st["playerFaction"]:
                 raid_type = "caravan" if random.random() < 0.5 else "town"
                 event_battles.append({
@@ -1136,7 +1282,7 @@ class GameEngine:
                         "arc": min(12, max(5, math.floor(target["troops"]["arc"] * 0.4))),
                         "cav": 0,
                     },
-                    "rebelType": "mongol" if target["id"] == "chahar" else "rebel",
+                    "rebelType": rtype_raid,
                     "isBanditEvent": True,
                 })
             elif random.random() < 0.5 and total_troops(target["troops"]) > 0:
@@ -1145,8 +1291,8 @@ class GameEngine:
                 self.apply_casualties(target["troops"], loss)
                 target["unrest"] = min(85, target["unrest"] + 8)
                 st["lastFlash"] = {"provId": target["id"], "type": "raid", "timer": 18}
-                raider_label = "Steppe riders" if target["id"] == "chahar" else "Outlaws"
-                tag_lbl = "STEPPE RAID!" if target["id"] == "chahar" else "BANDIT RAID!"
+                raider_label = "Steppe riders" if rtype_raid == "mongol" else ("Wild Manchu raiders" if rtype_raid == "wild_manchu" else "Outlaws")
+                tag_lbl = "STEPPE RAID!" if rtype_raid == "mongol" else ("WILD MANCHU RAID!" if rtype_raid == "wild_manchu" else "BANDIT RAID!")
                 self.add_log(
                     f"{tag_lbl} {raider_label} ambushed {target['name']} ({owner.upper()}), inflicting {loss} casualties and +8 unrest!",
                     "rebel",
@@ -1156,8 +1302,8 @@ class GameEngine:
                 st["gold"][owner] -= stolen
                 target["unrest"] = min(85, target["unrest"] + 10)
                 st["lastFlash"] = {"provId": target["id"], "type": "raid", "timer": 18}
-                loot_label = "Steppe raiders" if target["id"] == "chahar" else "Highwaymen"
-                tag_lbl = "STEPPE RAID!" if target["id"] == "chahar" else "BANDIT RAID!"
+                loot_label = "Steppe raiders" if rtype_raid == "mongol" else ("Wild Manchu raiders" if rtype_raid == "wild_manchu" else "Highwaymen")
+                tag_lbl = "STEPPE RAID!" if rtype_raid == "mongol" else ("WILD MANCHU RAID!" if rtype_raid == "wild_manchu" else "BANDIT RAID!")
                 self.add_log(
                     f"{tag_lbl} {loot_label} plundered {target['name']}, stealing {stolen}g from {owner.upper()}!",
                     "rebel",
@@ -1415,7 +1561,7 @@ class GameEngine:
         fac = st["playerFaction"]
         m = st["triggeredMilestones"]
 
-        if not m.get("hongTaiji1636") and st["turn"] >= 2:
+        if not m.get("hongTaiji1636") and st["turn"] >= 1:
             m["hongTaiji1636"] = True
             if st["provinces"]["mukden"]["owner"] == "qing":
                 st["provinces"]["mukden"]["troops"]["cav"] += 20
@@ -1434,6 +1580,54 @@ class GameEngine:
                 "effects": "Mukden receives +20 CAV, +10 INF Banner vanguard",
                 "choices": [{"label": "FOR THE GREAT QING!" if fac == "qing" else "BRACE THE FRONTIER"}],
             })
+        elif not m.get("wildManchu1637") and y >= 1637:
+            m["wildManchu1637"] = True
+            muk = st["provinces"]["mukden"]
+            st["timeline"].append(
+                f"{SEASONS[st['seasonIdx']]} {y}: Wild Manchu (Hurha) tribes raided the Mukden frontier."
+            )
+            self.add_log("HISTORICAL MILESTONE (1637): Wild Manchu tribes raid the Mukden frontier!", "rebel")
+            if fac == "qing":
+                def apply_pacify_manchu():
+                    if st["gold"]["qing"] >= 35 and muk["owner"] == "qing":
+                        st["gold"]["qing"] -= 35
+                        muk["unrest"] = max(0, muk["unrest"] - 10)
+                        muk["troops"]["cav"] += 15
+                        self.add_log("Enlisted Hurha Wild Manchu scouts at Mukden (+15 CAV, -10% Unrest)!", "good")
+
+                def apply_ignore_manchu():
+                    if muk["owner"] == "qing":
+                        muk["unrest"] = min(85, muk["unrest"] + 18)
+                        self.add_log("Wild Manchu tribes stir unrest around Mukden (+18% Unrest)!", "rebel")
+
+                st["pendingEvents"].append({
+                    "title": "WILD MANCHU TRIBES (1637)",
+                    "tag": "1637 MILESTONE",
+                    "tagType": "rebel",
+                    "art": "rebel",
+                    "portrait": "rebel_mongol",
+                    "emotion": "angry",
+                    "body": "Amur and Hurha Wild Manchu tribes raid Qing's northern forests around Mukden. Send gifts to enlist them or brace for unrest.",
+                    "effects": "Pacify Wild Manchu tribes at Mukden?",
+                    "choices": [
+                        {"label": "PACIFY (35g -> +15 CAV, -10% Unrest)", "apply": apply_pacify_manchu},
+                        {"label": "BRACE FRONTIER (+18% Mukden Unrest)", "apply": apply_ignore_manchu},
+                    ],
+                })
+            else:
+                if muk["owner"] == "qing":
+                    muk["unrest"] = min(85, muk["unrest"] + 18)
+                st["pendingEvents"].append({
+                    "title": "WILD MANCHU RAIDS ON MUKDEN",
+                    "tag": "1637 MILESTONE",
+                    "tagType": "good",
+                    "art": "rebel",
+                    "portrait": "rebel_mongol",
+                    "emotion": "wink",
+                    "body": "Hurha and Amur Wild Manchu tribes strike Qing's northern rear at Mukden, forcing Hong Taiji to divert Banners north.",
+                    "effects": "Mukden Unrest +18%",
+                    "choices": [{"label": "EXPLOIT THE DISTRACTION"}],
+                })
         elif not m.get("northern1639") and y >= 1639:
             m["northern1639"] = True
             st["timeline"].append(
@@ -1478,8 +1672,11 @@ class GameEngine:
         elif not m.get("shun1641") and y >= 1641:
             m["shun1641"] = True
             xian = st["provinces"]["xian"]
+            kaifeng = st["provinces"]["kaifeng"]
             if xian["owner"] == "ming":
                 xian["unrest"] = min(85, xian["unrest"] + 25)
+            if kaifeng["owner"] == "ming":
+                kaifeng["unrest"] = min(85, kaifeng["unrest"] + 15)
             st["timeline"].append(f"{SEASONS[st['seasonIdx']]} {y}: Li Zicheng's peasant uprising surged across Shaanxi and Henan.")
             self.add_log("HISTORICAL MILESTONE (1641): Li Zicheng's peasant uprising ignites across Shaanxi and Henan!", "rebel")
             st["pendingEvents"].append({
@@ -1489,10 +1686,61 @@ class GameEngine:
                 "art": "rebel",
                 "portrait": "rebel_chinese",
                 "body": "Peasant leader Li Zicheng—the 'Dashing King'—rallies starving multitudes across Shaanxi and Henan, threatening the Ming heartland.",
-                "effects": "Xi'an Unrest +25%",
+                "effects": "Xi'an Unrest +25% • Kaifeng Unrest +15%",
                 "choices": [{"label": "WATCH THE WEST"}],
             })
-        elif not m.get("wuSangui1644") and y >= 1644:
+        elif not m.get("daxi1643") and y >= 1643:
+            m["daxi1643"] = True
+            for pid in ("wuchang", "chengdu"):
+                prov = st["provinces"][pid]
+                if prov["owner"] == "ming":
+                    prov["unrest"] = min(85, prov["unrest"] + 22)
+            st["timeline"].append(f"{SEASONS[st['seasonIdx']]} {y}: Zhang Xianzhong's Daxi rebellion swept the Yangtze & Sichuan.")
+            self.add_log("HISTORICAL MILESTONE (1643): Zhang Xianzhong's Daxi uprising erupts in Wuchang & Chengdu!", "rebel")
+            st["pendingEvents"].append({
+                "title": "ZHANG XIANZHONG'S DAXI UPRISING",
+                "tag": "1643 MILESTONE",
+                "tagType": "rebel",
+                "art": "rebel",
+                "portrait": "rebel_chinese",
+                "body": "Rebel warlord Zhang Xianzhong strikes along the middle Yangtze and Sichuan basin, threatening Wuchang and Chengdu.",
+                "effects": "Wuchang & Chengdu Unrest +22%",
+                "choices": [{"label": "THE SOUTH TREMBLES"}],
+            })
+        elif not m.get("shun1644") and ((y == 1643 and st["seasonIdx"] == 1 and m.get("daxi1643")) or y >= 1644):
+            m["shun1644"] = True
+            xian = st["provinces"]["xian"]
+            bj = st["provinces"]["beijing"]
+            if xian["owner"] == "ming":
+                xian["owner"] = "rebel"
+                xian["rebelType"] = "rebel"
+                xian["unrest"] = 50
+                xian["troops"] = {"inf": 50, "arc": 35, "cav": 20}
+            elif xian["owner"] == "rebel":
+                xian["troops"]["inf"] += 30
+                xian["troops"]["arc"] += 20
+            if bj["owner"] == "ming":
+                bj["unrest"] = min(85, bj["unrest"] + 25)
+                bj["wall"] = max(0, bj["wall"] - 30)
+                if fac != "ming" and total_troops(bj["troops"]) < 35:
+                    bj["owner"] = "rebel"
+                    bj["rebelType"] = "rebel"
+                    bj["troops"] = {"inf": 40, "arc": 25, "cav": 15}
+                    self.check_capital_consequences("beijing", "ming", "rebel")
+            st["timeline"].append(f"{SEASONS[st['seasonIdx']]} {y}: Li Zicheng proclaimed the Great Shun Dynasty in Xi'an.")
+            self.add_log("HISTORICAL MILESTONE (1644): Li Zicheng proclaims the Great Shun Dynasty & marches on Beijing!", "rebel")
+            st["pendingEvents"].append({
+                "title": "GREAT SHUN PROCLAIMED (1644)",
+                "tag": "1644 SHUN UPRISING",
+                "tagType": "rebel",
+                "art": "rebel",
+                "portrait": "rebel_chinese",
+                "emotion": "shocked" if fac == "ming" else "determined",
+                "body": "Li Zicheng proclaims the Great Shun Dynasty in Xi'an and marches north toward Beijing! Ming's northern defenses face collapse.",
+                "effects": "Xi'an rises for Shun • Beijing -30 Wall & +25% Unrest",
+                "choices": [{"label": "DEFEND THE CAPITAL!" if fac == "ming" else "SEIZE THE MOMENT"}],
+            })
+        elif not m.get("wuSangui1644") and y >= 1644 and m.get("shun1644"):
             m["wuSangui1644"] = True
             st["timeline"].append(f"{SEASONS[st['seasonIdx']]} {y}: Wu Sangui's fateful stand at Shanhai Pass.")
             self.add_log("HISTORICAL MILESTONE (1644): General Wu Sangui holds the fate of Shanhai Pass!", "capital")
@@ -1637,6 +1885,7 @@ class GameEngine:
                 "gold": dict(st["gold"]),
                 "capitals": dict(st["capitals"]),
                 "mingRelocated": st["mingRelocated"],
+                "qingRelocated": st.get("qingRelocated", False),
                 "bannersRallied": st["bannersRallied"],
                 "selectedId": st["selectedId"],
                 "provinces": prov_save,
@@ -1695,6 +1944,7 @@ class GameEngine:
             "gold": dict(sdata["gold"]),
             "capitals": dict(sdata["capitals"]),
             "mingRelocated": bool(sdata.get("mingRelocated", False)),
+            "qingRelocated": bool(sdata.get("qingRelocated", False)),
             "bannersRallied": bool(sdata.get("bannersRallied", False)),
             "selectedId": sdata.get("selectedId", "mukden"),
             "marchMode": False,
