@@ -668,9 +668,13 @@ class GameEngine:
                     "art": "capital",
                     "emotion": "excited" if is_qing_player else "crying",
                     "body": (
-                        "The Eight Banners have taken Beijing! Yet Ming loyalists escape south across the Yangtze, proclaiming Nanjing as their new Imperial Capital."
-                        if is_qing_player
-                        else "Beijing has fallen! Ming loyalists escort the imperial seal south across the Yangtze, proclaiming Nanjing as the new Imperial Capital."
+                        "Rebels have seized Beijing! Yet Ming loyalists escape south across the Yangtze, proclaiming Nanjing as their new Imperial Capital."
+                        if (is_qing_player and new_owner == "rebel")
+                        else (
+                            "The Eight Banners have taken Beijing! Yet Ming loyalists escape south across the Yangtze, proclaiming Nanjing as their new Imperial Capital."
+                            if is_qing_player
+                            else "Beijing has fallen! Ming loyalists escort the imperial seal south across the Yangtze, proclaiming Nanjing as the new Imperial Capital."
+                        )
                     ),
                     "effects": "Ming Capital -> Nanjing (+45 INF, +35 ARC, +15 CAV & full walls)",
                     "choices": [{"label": "MARCH ON NANJING!" if is_qing_player else "LONG LIVE THE DYNASTY"}],
@@ -816,6 +820,7 @@ class GameEngine:
             self.add_log(f"{ai.upper()} pacified & repaired walls at {unstable['name']}.")
             ai_orders -= 1
 
+        attacked_targets = set()
         while ai_orders > 0:
             best_move = None
             best_score = -999
@@ -826,6 +831,8 @@ class GameEngine:
                     continue
 
                 for nid in p["neighbors"]:
+                    if nid in attacked_targets:
+                        continue
                     target = st["provinces"][nid]
                     if target["owner"] == ai:
                         continue
@@ -873,6 +880,7 @@ class GameEngine:
                 res = self.march_or_attack(best_move["from"], best_move["to"], best_move["send"], ai, True)
                 if res.get("pendingBattle"):
                     battles.append(res["pendingBattle"])
+                    attacked_targets.add(best_move["to"])
                 elif res.get("battle"):
                     battles.append(res["battle"])
                 ai_orders -= 1
@@ -1422,7 +1430,7 @@ class GameEngine:
                 "tagType": "good" if fac == "qing" else "bad",
                 "art": "edict",
                 "emotion": "excited" if fac == "qing" else "shocked",
-                "body": "Emperor Hong Taiji unites the Manchu, Mongol, and Han Eight Banners at Mukden, formally declaring the Great Qing Dynasty.",
+                "body": "Emperor Hong Taiji unites the Manchu and Mongol Eight Banners at Mukden, formally declaring the Great Qing Dynasty.",
                 "effects": "Mukden receives +20 CAV, +10 INF Banner vanguard",
                 "choices": [{"label": "FOR THE GREAT QING!" if fac == "qing" else "BRACE THE FRONTIER"}],
             })
@@ -1472,15 +1480,15 @@ class GameEngine:
             xian = st["provinces"]["xian"]
             if xian["owner"] == "ming":
                 xian["unrest"] = min(85, xian["unrest"] + 25)
-            st["timeline"].append(f"{SEASONS[st['seasonIdx']]} {y}: Li Zicheng's Shun uprising surged in the west.")
-            self.add_log("HISTORICAL MILESTONE (1641): Li Zicheng's Shun movement ignites across Shaanxi!", "rebel")
+            st["timeline"].append(f"{SEASONS[st['seasonIdx']]} {y}: Li Zicheng's peasant uprising surged across Shaanxi and Henan.")
+            self.add_log("HISTORICAL MILESTONE (1641): Li Zicheng's peasant uprising ignites across Shaanxi and Henan!", "rebel")
             st["pendingEvents"].append({
-                "title": "LI ZICHENG'S SHUN UPRISING",
+                "title": "LI ZICHENG'S PEASANT UPRISING",
                 "tag": "1641 MILESTONE",
                 "tagType": "rebel",
                 "art": "rebel",
                 "portrait": "rebel_chinese",
-                "body": "Peasant leader Li Zicheng—the 'Dashing King'—rallies starving multitudes in Xi'an and the Wei River valley, threatening the Ming heartland.",
+                "body": "Peasant leader Li Zicheng—the 'Dashing King'—rallies starving multitudes across Shaanxi and Henan, threatening the Ming heartland.",
                 "effects": "Xi'an Unrest +25%",
                 "choices": [{"label": "WATCH THE WEST"}],
             })

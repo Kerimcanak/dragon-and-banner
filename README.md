@@ -32,7 +32,7 @@
 
 ---
 
-## How to Play
+## ⚔️ How to Play
 
 ### Download & Run
 - **Standalone Executables (Recommended):** Download `DragonAndBanner-Linux` or `DragonAndBanner-Windows.exe` from the **Releases** page and run directly.
@@ -69,7 +69,7 @@
 
 ---
 
-## Inspirations
+## 📜 Inspirations
 
 - **KOEI 16-Bit Grand Strategy** (*Romance of the Three Kingdoms* series) — Beveled blue-and-gold command panels, seasonal economy, province unrest, and court advisors.
 - **Infogrames' *North & South* (1989)** — Real-time tactical field battles, manual squad control, supply caravan raids, and village looting mini-games.

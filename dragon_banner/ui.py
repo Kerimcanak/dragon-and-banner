@@ -705,9 +705,11 @@ class DragonBannerApp:
         self.play_next_battle()
 
     def play_next_battle(self) -> None:
+        st = self.engine.get_state()
+        if st and st["gameOver"]:
+            self.battle_queue = []
         if not self.battle_queue:
             self.modal_mode = None
-            st = self.engine.get_state()
             if st and not st["gameOver"]:
                 self.play_map_music(st["playerFaction"])
             if self.on_battle_queue_done:
@@ -1573,7 +1575,7 @@ class DragonBannerApp:
                 else "SELECT TARGET & TROOPS TO SEND"
             )
             self.virtual.blit(self.f_xs.render(title_t, True, C_GOLD), (cmd_r.x + 12, oy))
-            ty = oy + 20
+            ty = oy + 18
             if not is_raid:
                 for tk, tlbl in (("inf", "Infantry"), ("arc", "Archers"), ("cav", "Cavalry")):
                     max_v = p["troops"][tk]
@@ -1586,13 +1588,20 @@ class DragonBannerApp:
                     kx = int(srect.x + frac * srect.w)
                     pygame.draw.rect(self.virtual, C_GOLD, (kx - 5, srect.y - 4, 10, 16))
                     self.slider_rects[tk] = (srect, max_v)
-                    ty += 24
+                    ty += 21
                 ty += 4
 
-            for nid in p["neighbors"]:
+            cbtn = pygame.Rect(cmd_r.x + 12, cmd_r.bottom - 34, cmd_r.w - 24, 24)
+            target_ids = [
+                nid for nid in p["neighbors"]
+                if not (is_raid and st["provinces"][nid]["owner"] == st["playerFaction"])
+            ]
+            avail_h = max(24, (cbtn.y - 4) - ty)
+            step = min(27, max(21, avail_h // max(1, len(target_ids))))
+            btn_h = max(19, step - 3)
+
+            for nid in target_ids:
                 nb = st["provinces"][nid]
-                if is_raid and nb["owner"] == st["playerFaction"]:
-                    continue
                 if is_raid:
                     verb = "RAID" if st["raidModeType"] == "caravan" else "LOOT"
                     lbl = f"{verb}: {nb['name']} ({self.get_faction_label(nb['owner'], nb)})"
@@ -1606,18 +1615,17 @@ class DragonBannerApp:
                     w_info = f" | W:{nb['wall']}" if nb["wall"] > 0 else ""
                     lbl = f"{kind}: {nb['name']} ({total_troops(nb['troops'])}tr{w_info})"
                     cb = lambda tid=nid: self.execute_march_to(tid)
-                tbtn = pygame.Rect(cmd_r.x + 12, ty, cmd_r.w - 24, 24)
+                tbtn = pygame.Rect(cmd_r.x + 12, ty, cmd_r.w - 24, btn_h)
                 draw_retro_btn(self.virtual, tbtn, lbl, self.f_xs, mouse_pos)
                 if no_modal:
                     self.buttons.append((tbtn, cb))
-                ty += 27
+                ty += step
 
-            cbtn = pygame.Rect(cmd_r.x + 12, cmd_r.bottom - 36, cmd_r.w - 24, 26)
             def on_cancel():
                 SFX.click()
                 st["marchMode"] = False
                 st["raidModeType"] = None
-            draw_retro_btn(self.virtual, cbtn, "CANCEL MARCH", self.f_xs, mouse_pos)
+            draw_retro_btn(self.virtual, cbtn, "CANCEL RAID" if is_raid else "CANCEL MARCH", self.f_xs, mouse_pos)
             if no_modal:
                 self.buttons.append((cbtn, on_cancel))
         else:
