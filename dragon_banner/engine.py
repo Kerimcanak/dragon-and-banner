@@ -1192,11 +1192,26 @@ class GameEngine:
                         "choices": [{"label": "WELCOME THEM" if new_owner == st["playerFaction"] else "TROUBLING NEWS"}],
                     })
 
-        uprising_chance = 0.45 if rebel_count == 0 else (0.30 if rebel_count < 3 else 0.16)
-        if candidates and random.random() < uprising_chance:
-            candidates.sort(key=lambda a: a["unrest"] - total_troops(a["troops"]) * 0.25, reverse=True)
-            pool = candidates[: min(4, len(candidates))]
-            chosen = random.choice(pool)
+        critical = [
+            p for p in candidates
+            if p["unrest"] >= 75 and total_troops(p["troops"]) < 25
+        ]
+        chosen = None
+        if critical:
+            critical.sort(key=lambda a: a["unrest"] - total_troops(a["troops"]) * 0.25, reverse=True)
+            top_c = critical[0]
+            crit_chance = 1.0 if (top_c["unrest"] >= 80 and total_troops(top_c["troops"]) == 0) else 0.75
+            if random.random() < crit_chance:
+                chosen = top_c
+
+        if not chosen:
+            uprising_chance = 0.45 if rebel_count == 0 else (0.30 if rebel_count < 3 else 0.22)
+            if candidates and random.random() < uprising_chance:
+                candidates.sort(key=lambda a: a["unrest"] - total_troops(a["troops"]) * 0.25, reverse=True)
+                pool = candidates[: min(3, len(candidates))]
+                chosen = pool[0] if (len(pool) == 1 or random.random() < 0.6) else random.choice(pool)
+
+        if chosen:
             is_cap_target = chosen["id"] in (st["capitals"]["ming"], st["capitals"]["qing"])
             cap_vulnerable = chosen["unrest"] >= 55 or (chosen["unrest"] >= 40 and total_troops(chosen["troops"]) < 25)
             can_flip = cap_vulnerable if is_cap_target else (chosen["unrest"] >= 20 or random.random() < 0.35)
@@ -1242,7 +1257,7 @@ class GameEngine:
                     "tag": "MONGOLIAN TRIBES" if is_mongol else ("WILD MANCHU TRIBES" if is_wild_manchu else "REBELLION"),
                     "tagType": "rebel",
                     "art": "mongol" if is_mongol else "rebel",
-                    "portrait": "rebel_mongol" if is_mongol else "rebel_chinese",
+                    "portrait": "rebel_mongol" if is_mongol else ("rebel_manchu" if is_wild_manchu else "rebel_chinese"),
                     "emotion": "angry",
                     "body": (
                         f"Steppe horsemen in Chahar have raised the Blue Banner against {old_owner.upper()}, disrupting northern routes."
@@ -1410,7 +1425,7 @@ class GameEngine:
                 "tag": "UNREST",
                 "tagType": "bad",
                 "art": "rebel",
-                "portrait": "rebel_mongol" if rand_prov["id"] == "chahar" else "rebel_chinese",
+                "portrait": "rebel_mongol" if rand_prov["id"] == "chahar" else ("rebel_manchu" if rand_prov["id"] == "mukden" else "rebel_chinese"),
                 "emotion": "angry",
                 "body": f"Wandering preachers and rebel scouts are stirring up discontent in {rand_prov['name']}. Pacify the province soon or risk an uprising!",
                 "effects": f"+16% Unrest in {rand_prov['name']}",
@@ -1605,7 +1620,7 @@ class GameEngine:
                     "tag": "1637 MILESTONE",
                     "tagType": "rebel",
                     "art": "rebel",
-                    "portrait": "rebel_mongol",
+                    "portrait": "rebel_manchu",
                     "emotion": "angry",
                     "body": "Amur and Hurha Wild Manchu tribes raid Qing's northern forests around Mukden. Send gifts to enlist them or brace for unrest.",
                     "effects": "Pacify Wild Manchu tribes at Mukden?",
@@ -1622,7 +1637,7 @@ class GameEngine:
                     "tag": "1637 MILESTONE",
                     "tagType": "good",
                     "art": "rebel",
-                    "portrait": "rebel_mongol",
+                    "portrait": "rebel_manchu",
                     "emotion": "wink",
                     "body": "Hurha and Amur Wild Manchu tribes strike Qing's northern rear at Mukden, forcing Hong Taiji to divert Banners north.",
                     "effects": "Mukden Unrest +18%",
