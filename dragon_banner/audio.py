@@ -365,6 +365,8 @@ class BGMManager:
     def __init__(self) -> None:
         self.music_muted = False
         self.current_track: Optional[str] = None
+        self.playlist: List[str] = []
+        self.playlist_idx: int = 0
         self._cache: Dict[str, Optional[pygame.mixer.Sound]] = {}
         self._channel: Optional[pygame.mixer.Channel] = None
 
@@ -374,30 +376,55 @@ class BGMManager:
     def get_current_track(self) -> Optional[str]:
         return self.current_track
 
-    def play(self, track_name: str) -> None:
+    def _start_track(self, track_name: str, loops: int) -> None:
         if track_name == "raid_procedural":
             self._cache["raid_procedural"] = _render_track_sound(_generate_raid_track())
-        elif self.current_track == track_name and self._channel and self._channel.get_busy():
-            return
-
         self.current_track = track_name
         if self.music_muted or not _ensure_mixer():
             return
-
         if track_name not in self._cache:
             track = MUSIC_DATA.get(track_name)
             if not track:
                 return
             self._cache[track_name] = _render_track_sound(track)
-
         snd = self._cache.get(track_name)
         if snd:
             if self._channel is None:
                 self._channel = pygame.mixer.Channel(0)
-            self._channel.play(snd, loops=-1)
+            self._channel.play(snd, loops=loops)
+
+    def play(self, track_name: str) -> None:
+        if track_name != "raid_procedural" and not self.playlist and self.current_track == track_name and self._channel and self._channel.get_busy():
+            return
+        self.playlist = []
+        self._start_track(track_name, loops=-1)
+
+    def play_playlist(self, tracks: List[str], shuffle_start: bool = False) -> None:
+        if not tracks:
+            return
+        if self.playlist == tracks and self._channel and self._channel.get_busy():
+            return
+        self.playlist = list(tracks)
+        self.playlist_idx = random.randrange(len(self.playlist)) if shuffle_start else 0
+        self._start_track(self.playlist[self.playlist_idx], loops=0)
+
+    def next_track(self) -> Optional[str]:
+        if not self.playlist:
+            return self.current_track
+        self.playlist_idx = (self.playlist_idx + 1) % len(self.playlist)
+        trk = self.playlist[self.playlist_idx]
+        self._start_track(trk, loops=0)
+        return trk
+
+    def update(self) -> None:
+        if self.music_muted or not self.playlist or not _ensure_mixer():
+            return
+        if self._channel is None or not self._channel.get_busy():
+            self.next_track()
 
     def stop(self) -> None:
         self.current_track = None
+        self.playlist = []
         if self._channel:
             self._channel.stop()
 
@@ -406,10 +433,12 @@ class BGMManager:
         if self.music_muted:
             if self._channel:
                 self._channel.stop()
+        elif self.playlist:
+            self._start_track(self.playlist[self.playlist_idx], loops=0)
         elif self.current_track:
             tr = self.current_track
             self.current_track = None
-            self.play(tr)
+            self._start_track(tr, loops=-1)
         return self.music_muted
 
 

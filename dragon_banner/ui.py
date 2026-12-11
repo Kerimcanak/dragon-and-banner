@@ -123,6 +123,40 @@ def draw_retro_btn(
         surface.blit(s1, (rect.centerx - s1.get_width() // 2, rect.centery - s1.get_height() // 2))
 
 
+MING_PLAYLIST = [
+    "gaoshan_liushui",
+    "kyu_ren_kan",
+    "yue_er_ming",
+    "embroidered_silk",
+    "haha_diao",
+    "qiao_qinglang",
+]
+QING_PLAYLIST = [
+    "jiangjun_ling",
+    "oroqen_song",
+    "uyuudai",
+    "dagula",
+    "sen_ji_de_ma",
+    "gadamerin",
+    "alamuhan",
+]
+TRACK_TITLES = {
+    "gaoshan_liushui": "High Mountains & Flowing Water",
+    "kyu_ren_kan": "Kyu Ren Kan (Chinese Spring)",
+    "yue_er_ming": "Bright Moon (Erhu)",
+    "embroidered_silk": "Embroidered Silk Skirt (Erhu)",
+    "haha_diao": "Haha Diao (Erhu)",
+    "qiao_qinglang": "Qiao Qinglang",
+    "jiangjun_ling": "General's Command",
+    "oroqen_song": "Oroqen Song (Erhu)",
+    "uyuudai": "Uyuudai (Steppe Spring)",
+    "dagula": "Dagula",
+    "sen_ji_de_ma": "Senjidema",
+    "gadamerin": "Gada Meilin",
+    "alamuhan": "Alamuhan",
+}
+
+
 class DragonBannerApp:
     def __init__(self) -> None:
         pygame.init()
@@ -334,6 +368,16 @@ class DragonBannerApp:
         else:
             self.show_banner(res.get("msg", "Save failed!"), 2400)
 
+    def play_map_music(self, faction: str) -> None:
+        playlist = QING_PLAYLIST if faction == "qing" else MING_PLAYLIST
+        BGM.play_playlist(playlist, shuffle_start=False)
+
+    def next_bgm_track(self) -> None:
+        SFX.click()
+        trk = BGM.next_track()
+        if trk:
+            self.show_banner(f"BGM: {TRACK_TITLES.get(trk, trk)}", 2000)
+
     def handle_load_slot(self, slot_id: str) -> None:
         res = self.engine.load_from_slot(slot_id)
         if not res["ok"]:
@@ -348,7 +392,7 @@ class DragonBannerApp:
         self.battle_queue = []
         self.modal_mode = None
         self.screen_mode = "game"
-        BGM.play("jiangjun_ling" if st["playerFaction"] == "qing" else "gaoshan_liushui")
+        self.play_map_music(st["playerFaction"])
         self.set_advisor("happy", f"Campaign resumed at {SEASONS[st['seasonIdx']]} {st['year']}, my Lord.")
         self.show_banner("Campaign loaded!", 2000)
         self.check_game_over()
@@ -370,7 +414,7 @@ class DragonBannerApp:
     def start_campaign(self, faction: str) -> None:
         SFX.gong()
         self.engine.init_game(faction)
-        BGM.play("jiangjun_ling" if faction == "qing" else "gaoshan_liushui")
+        self.play_map_music(faction)
         self.screen_mode = "game"
         self.modal_mode = None
         self.set_advisor(
@@ -595,7 +639,7 @@ class DragonBannerApp:
             self.modal_mode = None
             st = self.engine.get_state()
             if st and not st["gameOver"]:
-                BGM.play("jiangjun_ling" if st["playerFaction"] == "qing" else "gaoshan_liushui")
+                self.play_map_music(st["playerFaction"])
             if self.on_battle_queue_done:
                 cb = self.on_battle_queue_done
                 self.on_battle_queue_done = None
@@ -612,7 +656,7 @@ class DragonBannerApp:
         if pending.get("kind") == "raid":
             self.modal_mode = "raid"
             SFX.raid_tune()
-            BGM.play("raid_procedural")
+            BGM.play(random.choice(["raid_procedural", "alamuhan", "oroqen_song"]))
             is_caravan = pending["raidType"] == "caravan"
             v_name = pending.get("villageName") or f"{pending['targetName']} Village"
             intro = (
@@ -661,7 +705,7 @@ class DragonBannerApp:
         self.modal_mode = "battle"
         is_initial_siege = total_troops(pending["defArmy"]) == 0 and pending["wall"] > 0
         SFX.battle_fanfare(is_initial_siege)
-        BGM.play("ambush_rock" if is_initial_siege else "shimian_maifu")
+        BGM.play("ambush_rock" if is_initial_siege else random.choice(["shimian_maifu", "gadamerin"]))
         self.battle_log_lines.append((
             f"Tactical AI Battle at {pending['targetName']}! Toggle AUTO-PLAY OFF for manual control, or FAST RESOLVE to skip.",
             C_TEXT_MAIN,
@@ -867,6 +911,7 @@ class DragonBannerApp:
             st["selectedId"] = clicked["id"]
 
     def update(self) -> None:
+        BGM.update()
         if self.screen_mode == "game":
             self.update_ai_playback()
         if self.modal_mode == "battle":
@@ -1088,17 +1133,18 @@ class DragonBannerApp:
             ("MENU", lambda: (SFX.click(), setattr(self, "modal_mode", "menu"))),
             ("SFX:" + ("OFF" if SFX.is_muted() else "ON"), lambda: SFX.toggle_mute()),
             ("BGM:" + ("OFF" if BGM.is_muted() else "ON"), lambda: BGM.toggle_mute()),
+            ("BGM>", self.next_bgm_track),
             ("CRT:" + ("ON" if self.crt_on else "OFF"), lambda: setattr(self, "crt_on", not self.crt_on)),
             ("FULL" if not self.fullscreen else "WIN", self.toggle_fullscreen),
             ("HELP", lambda: (SFX.help_chime(), setattr(self, "modal_mode", "help"))),
         ]
-        bx -= 66
+        bx -= 60
         for t_lbl, t_cb in toggles:
-            tr = pygame.Rect(bx, top_r.y + 10, 60, 26)
+            tr = pygame.Rect(bx, top_r.y + 10, 56, 26)
             draw_retro_btn(self.virtual, tr, t_lbl, self.f_xs, mouse_pos)
             if no_modal:
                 self.buttons.append((tr, t_cb))
-            bx -= 64
+            bx -= 59
 
         # 2. Map Frame
         self.map_rect = pygame.Rect(16, 66, 900, 580)
