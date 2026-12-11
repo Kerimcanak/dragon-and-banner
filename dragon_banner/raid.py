@@ -281,7 +281,7 @@ class NorthSouthRaid:
                 pygame.draw.circle(surface, (43, 29, 18), (w["x"] - 16, w["y"] + 14), 7)
                 pygame.draw.circle(surface, (43, 29, 18), (w["x"] + 16, w["y"] + 14), 7)
                 if not w["looted"]:
-                    gcol = (59, 130, 246) if st["pending"]["defFaction"] == "qing" else (220, 63, 56)
+                    gcol = (218, 172, 44) if st["pending"]["defFaction"] == "qing" else ((220, 63, 56) if st["pending"]["defFaction"] == "ming" else (123, 131, 140))
                     pygame.draw.rect(surface, gcol, (w["x"] - 3, w["y"] - 24, 7, 10))
                     pygame.draw.rect(surface, (242, 198, 160), (w["x"] - 2, w["y"] - 29, 5, 5))
         else:
@@ -300,7 +300,7 @@ class NorthSouthRaid:
                 pygame.draw.polygon(surface, (43, 48, 58), roof)
                 if not w["looted"]:
                     pygame.draw.rect(surface, (255, 77, 77), (w["x"] - 3, 148 - bh + 4, 6, 8))
-                    gcol = (59, 130, 246) if st["pending"]["defFaction"] == "qing" else (220, 63, 56)
+                    gcol = (218, 172, 44) if st["pending"]["defFaction"] == "qing" else ((220, 63, 56) if st["pending"]["defFaction"] == "ming" else (123, 131, 140))
                     pygame.draw.rect(surface, gcol, (w["x"] - 4, 152, 8, 12))
                     pygame.draw.rect(surface, (242, 198, 160), (w["x"] - 3, 147, 6, 5))
                 lbl = self._font_9.render(w["label"], True, (255, 232, 163))
@@ -308,7 +308,7 @@ class NorthSouthRaid:
 
         # Raiders
         r_col = (
-            (59, 130, 246) if st["pending"]["atkFaction"] == "qing"
+            (218, 172, 44) if st["pending"]["atkFaction"] == "qing"
             else ((220, 63, 56) if st["pending"]["atkFaction"] == "ming" else (123, 131, 140))
         )
         bob = 0 if (st["tick"] % 10 < 5) else -2

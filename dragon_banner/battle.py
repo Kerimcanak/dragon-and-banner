@@ -173,13 +173,13 @@ class NorthSouthBattle:
         clicked_self = next((s for s in my_squads if s["count"] > 0 and math.hypot(mx - s["x"], my - s["y"]) < 20), None)
         if clicked_self:
             self.select_squad(clicked_self["type"])
-            SFX.click()
+            SFX.voice_select()
             return
         sel = next((s for s in my_squads if s["type"] == st["selectedType"] and s["count"] > 0), None)
         if sel:
             sel["tx"] = mx
             sel["ty"] = max(76.0, min(242.0, my))
-            SFX.click()
+            SFX.voice_ack()
 
     def select_squad(self, s_type: str) -> None:
         st = self.state
@@ -664,12 +664,12 @@ class NorthSouthBattle:
         if sq["hitFlash"] > 0:
             body_col = (255, 255, 255)
         elif sq["faction"] == "qing":
-            body_col = (59, 130, 246)
+            body_col = (218, 172, 44)
         elif sq["faction"] == "ming":
             body_col = (220, 63, 56)
         else:
             body_col = (123, 131, 140)
-        trim_col = (255, 216, 77) if sq["faction"] == "qing" else (255, 214, 165)
+        trim_col = (255, 244, 180) if sq["faction"] == "qing" else (255, 214, 165)
         bob = 0 if (tick % 12 < 6) else -1
         offsets = [(-8, -4), (8, 0), (-2, 6)]
         n_sprites = min(3, max(1, math.ceil(sq["count"] / 20)))

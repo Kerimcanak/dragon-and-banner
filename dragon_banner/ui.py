@@ -27,7 +27,7 @@ C_TEXT_MAIN = (241, 237, 224)
 C_TEXT_MUTED = (154, 167, 189)
 C_GOLD = (230, 186, 92)
 C_MING = (200, 62, 55)
-C_QING = (47, 111, 209)
+C_QING = (204, 156, 36)
 C_REBEL = (124, 132, 140)
 C_GOOD = (82, 196, 123)
 C_WARN = (229, 169, 60)
@@ -323,7 +323,11 @@ class DragonBannerApp:
             return "ming"
         is_mongol = prov_or_type == "mongol" or (
             isinstance(prov_or_type, dict)
-            and (prov_or_type.get("id") == "chahar" or prov_or_type.get("rebelType") == "mongol")
+            and (
+                prov_or_type.get("id") == "chahar"
+                or prov_or_type.get("rebelType") == "mongol"
+                or prov_or_type.get("targetId") == "chahar"
+            )
         )
         return "mongol" if is_mongol else "rebel"
 
@@ -431,7 +435,7 @@ class DragonBannerApp:
 
     def play_map_music(self, faction: str) -> None:
         playlist = QING_PLAYLIST if faction == "qing" else MING_PLAYLIST
-        BGM.play_playlist(playlist, shuffle_start=False)
+        BGM.play_playlist(playlist, shuffle_start=True)
 
     def next_bgm_track(self) -> None:
         SFX.click()
@@ -651,7 +655,8 @@ class DragonBannerApp:
                 p = st["provinces"].get(act["provId"])
                 SFX.recruit()
                 if p:
-                    self.map_renderer.add_map_popup(p["x"], p["y"] - 34, act["label"], (118, 178, 255))
+                    pcol = (255, 224, 112) if act.get("faction") == "qing" else (255, 132, 125)
+                    self.map_renderer.add_map_popup(p["x"], p["y"] - 34, act["label"], pcol)
                 self.show_banner(act["desc"], 900)
             elif act["type"] == "fortify":
                 p = st["provinces"].get(act["provId"])
@@ -967,7 +972,6 @@ class DragonBannerApp:
             clicked = self.province_at(mx, my)
             if not clicked:
                 return
-            SFX.select_city()
             if st["marchMode"] and st["selectedId"]:
                 origin = st["provinces"][st["selectedId"]]
                 valid = self.get_valid_map_targets(st, origin)
@@ -977,6 +981,7 @@ class DragonBannerApp:
                     else:
                         self.execute_march_to(clicked["id"])
                     return
+            SFX.select_city(voice=(clicked["owner"] == st["playerFaction"]))
             st["marchMode"] = False
             st["raidModeType"] = None
             st["selectedId"] = clicked["id"]
@@ -1117,7 +1122,7 @@ class DragonBannerApp:
 
     def render_title(self, mouse_pos: Tuple[int, int]) -> None:
         no_modal = self.modal_mode is None
-        panel = pygame.Rect(LOGICAL_W // 2 - 440, LOGICAL_H // 2 - 285, 880, 570)
+        panel = pygame.Rect(LOGICAL_W // 2 - 440, LOGICAL_H // 2 - 262, 880, 524)
         draw_koei_box(self.virtual, panel, C_PANEL_BOT)
 
         badge = self.f_xs.render("1636 AD • CHOOSE YOUR DYNASTY", True, C_GOLD)
@@ -1177,13 +1182,6 @@ class DragonBannerApp:
             draw_retro_btn(self.virtual, pbtn, pill, self.f_md, mouse_pos, primary=True)
             if no_modal:
                 self.buttons.append((crect, lambda f=fac: self.start_campaign(f)))
-
-        # Rules bar
-        r_rect = pygame.Rect(panel.x + 36, panel.y + 474, 808, 38)
-        pygame.draw.rect(self.virtual, C_PANEL_INNER, r_rect)
-        pygame.draw.rect(self.virtual, C_BORDER_DARK, r_rect, 1)
-        r_txt = self.f_xs.render("3 Troop Types: INF > CAV > ARC > INF  •  Siege Layer: Fortified cities resist at 0 troops  •  Rebels slow both empires", True, C_TEXT_MUTED)
-        self.virtual.blit(r_txt, (r_rect.centerx - r_txt.get_width() // 2, r_rect.centery - r_txt.get_height() // 2))
 
         btn_load = pygame.Rect(panel.centerx - 320, panel.bottom - 42, 200, 28)
         draw_retro_btn(self.virtual, btn_load, "LOAD SAVED GAME", self.f_xs, mouse_pos)
@@ -1694,8 +1692,18 @@ class DragonBannerApp:
         hy = box.y + 344
         atk_lbl = self.get_faction_label(pending["atkFaction"], pending)
         def_lbl = self.get_faction_label(pending["defFaction"], pending)
-        self.virtual.blit(self.f_xs.render(atk_lbl, True, C_TEXT_MAIN), (box.x + 20, hy))
-        self.virtual.blit(self.f_xs.render(def_lbl, True, C_TEXT_MAIN), (box.right - 20 - self.f_xs.size(def_lbl)[0], hy))
+        atk_flag = ASSETS.get_flag(self.get_flag_key(pending["atkFaction"], pending))
+        def_flag = ASSETS.get_flag(self.get_flag_key(pending["defFaction"], pending))
+        atk_x = box.x + 20
+        if atk_flag:
+            self.virtual.blit(pygame.transform.scale(atk_flag, (21, 14)), (atk_x, hy))
+            atk_x += 26
+        self.virtual.blit(self.f_xs.render(atk_lbl, True, C_TEXT_MAIN), (atk_x, hy))
+        def_w = self.f_xs.size(def_lbl)[0]
+        def_x = box.right - 20 - def_w
+        if def_flag:
+            self.virtual.blit(pygame.transform.scale(def_flag, (21, 14)), (def_x - 26, hy))
+        self.virtual.blit(self.f_xs.render(def_lbl, True, C_TEXT_MAIN), (def_x, hy))
 
         if is_raid:
             atk_c = f"RAIDERS: {self.battle_hud_snap.get('raidersLeft', 0)}"

@@ -7,6 +7,7 @@ import pygame
 
 from .fx import FX_RNG
 from .music_data import MUSIC_DATA
+from .paths import resource_path
 
 SAMPLE_RATE = 44100
 
@@ -17,7 +18,7 @@ def _ensure_mixer() -> bool:
     try:
         pygame.mixer.init(frequency=SAMPLE_RATE, size=-16, channels=2, buffer=1024)
         pygame.mixer.set_num_channels(16)
-        pygame.mixer.set_reserved(2)
+        pygame.mixer.set_reserved(4)
         return True
     except pygame.error:
         return False
@@ -143,13 +144,73 @@ class SFXManager:
     def __init__(self) -> None:
         self.muted = False
         self._cache: Dict[str, List[Optional[pygame.mixer.Sound]]] = {}
+        self._wav_cache: Dict[str, Optional[pygame.mixer.Sound]] = {}
+        self._voice_channel: Optional[pygame.mixer.Channel] = None
+        self._walk_channel: Optional[pygame.mixer.Channel] = None
+        self._last_hit_ms: int = 0
         self._advisor_variants: List[Optional[pygame.mixer.Sound]] = []
+
+    def _get_wav(self, filename: str, volume: float = 0.85) -> Optional[pygame.mixer.Sound]:
+        if not _ensure_mixer():
+            return None
+        if filename not in self._wav_cache:
+            try:
+                snd = pygame.mixer.Sound(resource_path(f"assets/sfx/{filename}"))
+                snd.set_volume(volume)
+                self._wav_cache[filename] = snd
+            except Exception:
+                self._wav_cache[filename] = None
+        return self._wav_cache[filename]
+
+    def play_voice(self, *filenames: str, volume: float = 0.85) -> None:
+        if self.muted or not filenames or not _ensure_mixer():
+            return
+        fname = FX_RNG.choice(filenames)
+        snd = self._get_wav(fname, volume=volume)
+        if snd:
+            if self._voice_channel is None:
+                self._voice_channel = pygame.mixer.Channel(2)
+            self._voice_channel.play(snd)
+
+    def voice_select(self) -> None:
+        self.play_voice("voice_zhunbeijiuxu.wav", "voice_qingxiamingling.wav", "voice_zenmele.wav")
+
+    def voice_ack(self) -> None:
+        self.play_voice("voice_shide.wav", "voice_haode.wav")
+
+    def hit(self, volume: float = 0.22) -> None:
+        if self.muted or not _ensure_mixer():
+            return
+        now = pygame.time.get_ticks()
+        if now - self._last_hit_ms < 110:
+            return
+        self._last_hit_ms = now
+        snd = self._get_wav("sfx_hit.wav", volume=volume)
+        if snd:
+            snd.play()
+
+    def map_walk_start(self, volume: float = 0.45) -> None:
+        if self.muted or not _ensure_mixer():
+            return
+        if self._walk_channel is None:
+            self._walk_channel = pygame.mixer.Channel(3)
+        if self._walk_channel.get_busy():
+            return
+        snd = self._get_wav("map_walk.wav", volume=volume)
+        if snd:
+            self._walk_channel.play(snd, loops=-1)
+
+    def map_walk_stop(self) -> None:
+        if self._walk_channel and self._walk_channel.get_busy():
+            self._walk_channel.fadeout(120)
 
     def is_muted(self) -> bool:
         return self.muted
 
     def toggle_mute(self) -> bool:
         self.muted = not self.muted
+        if self.muted and self._walk_channel:
+            self._walk_channel.stop()
         return self.muted
 
     def _play_buf(self, key: str, total_dur: float, builder) -> None:
@@ -167,23 +228,27 @@ class SFXManager:
     def click(self) -> None:
         self._play_buf("click", 0.12, lambda b: _add_pluck(b, 784.0, 0.09, 0.055, 0.0))
 
-    def select_city(self) -> None:
+    def select_city(self, voice: bool = True) -> None:
         def build(b):
             _add_pluck(b, 587.3, 0.14, 0.05, 0.0)
             _add_pluck(b, 880.0, 0.18, 0.045, 0.05)
         self._play_buf("select_city", 0.26, build)
+        if voice:
+            self.play_voice("voice_zenmele.wav", "voice_qingxiamingling.wav")
 
     def recruit(self) -> None:
         def build(b):
             for i, f in enumerate((293.7, 329.6, 392.0, 440.0, 587.3)):
                 _add_pluck(b, f, 0.18, 0.06, i * 0.055)
         self._play_buf("recruit", 0.45, build)
+        self.play_voice("voice_zhunbeihaole.wav", "voice_zhunbeijiuxu.wav")
 
     def fortify(self) -> None:
         def build(b):
             for i, f in enumerate((659.3, 784.0, 987.8)):
                 _add_pluck(b, f, 0.28, 0.055, i * 0.08)
         self._play_buf("fortify", 0.48, build)
+        self.play_voice("voice_haode.wav")
 
     def march(self) -> None:
         def build(b):
@@ -192,6 +257,7 @@ class SFXManager:
             _add_pluck(b, 392.0, 0.16, 0.07, 0.12)
             _add_pluck(b, 440.0, 0.24, 0.08, 0.2)
         self._play_buf("march", 0.48, build)
+        self.play_voice("voice_shide.wav", "voice_haode.wav")
 
     def loot(self) -> None:
         def build(b):
@@ -217,10 +283,7 @@ class SFXManager:
         self._play_buf("event_bad", 1.15, build)
 
     def clash(self) -> None:
-        def build(b):
-            _add_tone(b, 140.0, 0.09, "sawtooth", 0.08, 0.0)
-            _add_tone(b, 95.0, 0.11, "square", 0.06, 0.04)
-        self._play_buf("clash", 0.18, build)
+        self.hit(volume=0.22)
 
     def volley(self) -> None:
         def build(b):
@@ -233,6 +296,7 @@ class SFXManager:
             _add_tone(b, 82.0, 0.18, "sawtooth", 0.11, 0.0)
             _add_tone(b, 65.0, 0.2, "triangle", 0.11, 0.05)
         self._play_buf("siege_hit", 0.28, build)
+        self.hit(volume=0.28)
 
     def cannon(self) -> None:
         self._play_buf("cannon", 0.26, lambda b: _add_tone(b, 110.0, 0.24, "triangle", 0.14, 0.0, freq_end=32.0))
@@ -284,12 +348,14 @@ class SFXManager:
                 for i, f in enumerate((440.0, 587.3, 659.3, 784.0, 880.0)):
                     _add_pluck(b, f, 0.18, 0.06, i * 0.055)
         self._play_buf(f"fanfare_{int(is_siege)}", 0.9, build)
+        self.play_voice("voice_kaizhan.wav")
 
     def raid_tune(self) -> None:
         def build(b):
             for i, f in enumerate((587.3, 659.3, 784.0, 659.3, 880.0, 1174.7)):
                 _add_pluck(b, f, 0.15, 0.055, i * 0.05)
         self._play_buf("raid_tune", 0.45, build)
+        self.play_voice("voice_kaizhan.wav", "voice_shide.wav")
 
     def help_chime(self) -> None:
         def build(b):
@@ -300,17 +366,7 @@ class SFXManager:
     def advisor_voice(self) -> None:
         if self.muted or not _ensure_mixer():
             return
-        if not self._advisor_variants:
-            for base in (440.0, 494.0, 523.0, 587.0):
-                b = np.zeros(int(0.28 * SAMPLE_RATE), dtype=np.float32)
-                for i in range(4):
-                    f1 = base * (0.9 + FX_RNG.random() * 0.28)
-                    f2 = f1 * (0.92 + FX_RNG.random() * 0.2)
-                    _add_tone(b, f1, 0.048, "triangle" if i % 2 == 0 else "sine", 0.065, i * 0.055, freq_end=f2)
-                self._advisor_variants.append(_to_sound(b))
-        snd = FX_RNG.choice(self._advisor_variants)
-        if snd:
-            snd.play()
+        self.play_voice("voice_zenmele.wav", volume=0.75)
 
     def hover(self) -> None:
         self._play_buf("hover", 0.06, lambda b: _add_pluck(b, 1568.0, 0.035, 0.018, 0.0))
@@ -506,19 +562,27 @@ class BGMManager:
         self.playlist = []
         self._start_track(track_name, loops=-1)
 
-    def play_playlist(self, tracks: List[str], shuffle_start: bool = False) -> None:
+    def _pick_random_idx(self, exclude_current: bool = True) -> int:
+        if len(self.playlist) <= 1:
+            return 0
+        if exclude_current and 0 <= self.playlist_idx < len(self.playlist):
+            choices = [i for i in range(len(self.playlist)) if i != self.playlist_idx]
+            return FX_RNG.choice(choices)
+        return FX_RNG.randrange(len(self.playlist))
+
+    def play_playlist(self, tracks: List[str], shuffle_start: bool = True) -> None:
         if not tracks:
             return
         if self.playlist == tracks and self._channel and self._channel.get_busy():
             return
         self.playlist = list(tracks)
-        self.playlist_idx = FX_RNG.randrange(len(self.playlist)) if shuffle_start else 0
+        self.playlist_idx = self._pick_random_idx(exclude_current=False) if shuffle_start else 0
         self._start_track(self.playlist[self.playlist_idx], loops=0)
 
     def next_track(self) -> Optional[str]:
         if not self.playlist:
             return self.current_track
-        self.playlist_idx = (self.playlist_idx + 1) % len(self.playlist)
+        self.playlist_idx = self._pick_random_idx(exclude_current=True)
         trk = self.playlist[self.playlist_idx]
         self._start_track(trk, loops=0)
         return trk
@@ -541,7 +605,7 @@ class BGMManager:
             if self._channel:
                 self._channel.stop()
         elif self.playlist:
-            self._start_track(self.playlist[self.playlist_idx], loops=0)
+            self.next_track()
         elif self.current_track:
             tr = self.current_track
             self.current_track = None

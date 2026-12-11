@@ -587,21 +587,32 @@ class GameEngine:
                     "rebel",
                 )
             if st["playerFaction"] == "ming":
-                st["pendingEvents"].append({
-                    "title": "WHY MING CANNOT HOLD CHAHAR",
-                    "tag": "STEPPE RESISTANCE",
-                    "tagType": "rebel",
-                    "art": "mongol",
-                    "portrait": "rebel_mongol",
-                    "emotion": "confused" if report["attackerWon"] else "crying",
-                    "body": (
-                        "Even after breaking the main horde, Ming armies cannot maneuver or sustain supply lines across the open steppe. Following Ming frontier policy, your forces withdraw behind the Great Wall and leave Inner Mongolia to local Mongol rulers—only Qing (by steppe alliance) or Mongolian banners can hold Chahar."
-                        if report["attackerWon"]
-                        else "Your expeditionary force was shattered by the Mongol second wave! Ming armies cannot maneuver or sustain supply lines across the open steppe, so your forces withdraw behind the Great Wall and leave the grasslands to local Mongol rulers. Only Qing (by steppe alliance) or Mongolian banners can hold Chahar."
-                    ),
-                    "effects": "Chahar remains under MONGOLIAN TRIBES control",
-                    "choices": [{"label": "RETREAT SOUTH"}],
-                })
+                body_txt = (
+                    "Even after breaking the main horde, Ming armies cannot maneuver or sustain supply lines across the open steppe. Following Ming frontier policy, your forces withdraw behind the Great Wall and leave Inner Mongolia to local Mongol rulers—only Qing (by steppe alliance) or Mongolian banners can hold Chahar."
+                    if report["attackerWon"]
+                    else "Your expeditionary force was shattered by the Mongol second wave! Ming armies cannot maneuver or sustain supply lines across the open steppe, so your forces withdraw behind the Great Wall and leave the grasslands to local Mongol rulers. Only Qing (by steppe alliance) or Mongolian banners can hold Chahar."
+                )
+                emo = "confused" if report["attackerWon"] else "crying"
+                choice_lbl = "RETREAT SOUTH"
+            else:
+                body_txt = (
+                    "Even after breaking the main horde, Ming armies cannot maneuver or sustain supply lines across the open steppe. Following Ming frontier policy, Ming forces withdrew behind the Great Wall and left Inner Mongolia to local Mongol rulers—only Qing (by steppe alliance) or Mongolian banners can hold Chahar."
+                    if report["attackerWon"]
+                    else "Ming's expeditionary force was shattered by the Mongol second wave! Ming armies cannot maneuver or sustain supply lines across the open steppe, forcing them to withdraw behind the Great Wall and leave the grasslands to local Mongol rulers. Only Qing (by steppe alliance) or Mongolian banners can hold Chahar."
+                )
+                emo = "happy"
+                choice_lbl = "UNDERSTOOD"
+            st["pendingEvents"].append({
+                "title": "WHY MING CANNOT HOLD CHAHAR",
+                "tag": "STEPPE RESISTANCE",
+                "tagType": "rebel",
+                "art": "mongol",
+                "portrait": "rebel_mongol",
+                "emotion": emo,
+                "body": body_txt,
+                "effects": "Chahar remains under MONGOLIAN TRIBES control",
+                "choices": [{"label": choice_lbl}],
+            })
             return
 
         if report["attackerWon"]:

@@ -4,13 +4,14 @@ from typing import Dict, List, Optional, Tuple
 
 import pygame
 
+from .audio import SFX
 from .engine import total_troops
 from .fx import FX_RNG
 from .paths import resource_path
 
 OWNER_COLORS = {
     "ming": {"fill": (196, 48, 42, 163), "border": (255, 114, 107), "badge": (196, 48, 42)},
-    "qing": {"fill": (38, 108, 214, 163), "border": (118, 178, 255), "badge": (36, 94, 194)},
+    "qing": {"fill": (212, 168, 42, 163), "border": (255, 224, 112), "badge": (186, 140, 28)},
     "rebel": {"fill": (102, 108, 115, 194), "border": (174, 182, 191), "badge": (90, 97, 104)},
 }
 
@@ -219,6 +220,7 @@ class MapRenderer:
             "x2": to_prov["x"], "y2": to_prov["y"],
             "faction": faction, "t": 0.0,
         })
+        SFX.map_walk_start()
 
     def add_map_flame(self, prov) -> None:
         if not prov:
@@ -327,21 +329,11 @@ class MapRenderer:
                 pygame.draw.polygon(surface, (34, 77, 41), [(fx - 6, fy + 6), (fx, fy - 7), (fx + 6, fy + 6)])
                 pygame.draw.rect(surface, (52, 112, 60), (fx - 2, fy - 2, 4, 5))
 
-        # 3. Rivers & Shimmer
+        # 3. Rivers
         r1 = _quad_bezier_pts((160, 235), (300, 200), (355, 290)) + _quad_bezier_pts((355, 290), (435, 330), (610, 285))[1:]
         r2 = _quad_bezier_pts((120, 470), (280, 490), (415, 455)) + _quad_bezier_pts((415, 455), (540, 425), (665, 410))[1:]
         pygame.draw.lines(surface, (58, 120, 181), False, r1, 4)
         pygame.draw.lines(surface, (58, 120, 181), False, r2, 4)
-        for s in range(5):
-            sh_x1 = 195 + ((self.map_tick * 4 + s * 85) % 390)
-            sh_y1 = 270 + int(round(math.sin(sh_x1 * 0.03) * 14))
-            pygame.draw.rect(surface, (140, 211, 255), (sh_x1, sh_y1, 6, 2))
-            sh_x2 = 160 + ((self.map_tick * 5 + s * 95) % 480)
-            sh_y2 = 450 - int(round((sh_x2 - 160) * 0.08))
-            pygame.draw.rect(surface, (140, 211, 255), (sh_x2, sh_y2, 7, 2))
-            sea_x = 685 + ((self.map_tick * 3 + s * 38) % 160)
-            sea_y = 275 + s * 46
-            pygame.draw.rect(surface, (140, 211, 255), (sea_x, sea_y, 8, 2))
 
         # 4. Great Wall
         gw_pts = [(295, 195), (375, 185), (485, 215), (565, 200), (625, 165)]
@@ -545,7 +537,7 @@ class MapRenderer:
         for i in range(len(self.map_arrows) - 1, -1, -1):
             ar = self.map_arrows[i]
             ar["life"] -= 1
-            acol = (107, 164, 255) if ar["faction"] == "qing" else (255, 122, 115)
+            acol = (245, 202, 72) if ar["faction"] == "qing" else (255, 122, 115)
             draw_dashed_line(surface, acol, (ar["x1"], ar["y1"]), (ar["x2"], ar["y2"]), 4, 8, 6, -self.map_tick * 2)
             ang = math.atan2(ar["y2"] - ar["y1"], ar["x2"] - ar["x1"])
             ax = ar["x2"] - math.cos(ang) * 20
@@ -566,13 +558,15 @@ class MapRenderer:
             mx = int(round(m["x1"] + (m["x2"] - m["x1"]) * m["t"]))
             my = int(round(m["y1"] + (m["y2"] - m["y1"]) * m["t"]))
             stride = 0 if (self.map_tick % 4 < 2) else -2
-            mcol = (59, 130, 246) if m["faction"] == "qing" else ((220, 63, 56) if m["faction"] == "ming" else (123, 131, 140))
+            mcol = (218, 172, 44) if m["faction"] == "qing" else ((220, 63, 56) if m["faction"] == "ming" else (123, 131, 140))
             pygame.draw.rect(surface, mcol, (mx - 4, my - 4 + stride, 8, 9))
             pygame.draw.rect(surface, (242, 198, 160), (mx - 2, my - 8 + stride, 5, 4))
             pygame.draw.rect(surface, (255, 216, 77), (mx + 4, my - 13 + stride, 2, 12))
             pygame.draw.rect(surface, (255, 216, 77), (mx + 6, my - 13 + stride, 6, 4))
             if m["t"] >= 1.0:
                 self.map_marches.pop(i)
+        if not self.map_marches:
+            SFX.map_walk_stop()
 
         # 7C. Flickering Smoke & Fire
         for i in range(len(self.map_flames) - 1, -1, -1):
@@ -709,21 +703,14 @@ def draw_title_backdrop(surface: pygame.Surface, tick: int) -> None:
     pts1.append((W, H))
     pygame.draw.polygon(surface, (24, 42, 74), pts1)
 
-    # Near parallax mountain layer 2 + Great Wall crenellations
+    # Near parallax mountain layer 2
     off2 = int((tick * 0.5) % 240)
     pts2 = [(0, H)]
-    wall_pts = []
     for x in range(-240, W + 241, 60):
         wy = H - (125 + ((abs(x // 60) * 37) % 45))
         pts2.append((x - off2, wy))
-        wall_pts.append((x - off2, wy))
     pts2.append((W, H))
     pygame.draw.polygon(surface, (18, 33, 58), pts2)
-    if len(wall_pts) >= 2:
-        pygame.draw.lines(surface, (118, 108, 92), False, wall_pts, 4)
-        for wx, wy in wall_pts:
-            if 0 <= wx <= W:
-                pygame.draw.rect(surface, (135, 124, 106), (wx - 3, wy - 6, 6, 5))
 
     # Drifting clouds
     for cl in _TITLE_CACHE["clouds"]:
