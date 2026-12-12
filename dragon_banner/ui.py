@@ -144,6 +144,7 @@ MING_PLAYLIST = [
     "embroidered_silk",
     "haha_diao",
     "qiao_qinglang",
+    "china_heroically",
 ]
 QING_PLAYLIST = [
     "jiangjun_ling",
@@ -153,6 +154,7 @@ QING_PLAYLIST = [
     "sen_ji_de_ma",
     "gadamerin",
     "alamuhan",
+    "san_da_ji_lu",
 ]
 TRACK_TITLES = {
     "gaoshan_liushui": "High Mountains & Flowing Water",
@@ -161,6 +163,7 @@ TRACK_TITLES = {
     "embroidered_silk": "Embroidered Silk Skirt (Erhu)",
     "haha_diao": "Haha Diao (Erhu)",
     "qiao_qinglang": "Qiao Qinglang",
+    "china_heroically": "China Heroically",
     "jiangjun_ling": "General's Command",
     "oroqen_song": "Oroqen Song (Erhu)",
     "uyuudai": "Uyuudai (Steppe Spring)",
@@ -168,6 +171,7 @@ TRACK_TITLES = {
     "sen_ji_de_ma": "Senjidema",
     "gadamerin": "Gada Meilin",
     "alamuhan": "Alamuhan",
+    "san_da_ji_lu": "Three Rules & Eight Notices",
 }
 
 
